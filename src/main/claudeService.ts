@@ -5,7 +5,7 @@ import { getProviderFromStore } from './services/ai/providerFactory';
 import { parseActionItems } from '../shared/actionItems';
 import { getSetting } from './store';
 import type { AIMessage } from './services/ai/types';
-import { contextWindowFor, fitMessagesToContext, resolveCatalogModel, streamMaxTokensFor } from './services/ai/types';
+import { contextWindowFor, fitMessagesToContext, streamMaxTokensFor } from './services/ai/types';
 import {
   acceptMemoryText,
   buildMemoryUpdatePrompt,
@@ -63,9 +63,6 @@ function emptyConversation(): ConversationState {
     memory: createEmptyMemory(),
   };
 }
-
-let getServerSystemPrompt: (() => Promise<string | null>) | null = null
-let getServerActionPrompt: ((action: string) => Promise<string | null>) | null = null
 
 const buildSystemPrompt = (modePrompt?: string, ragChunks?: Array<{ chunkText: string; fileName: string; score: number }>): string => {
   // Keep this mirror of the server-side system prompt (backend/src/seed.ts)
@@ -242,7 +239,7 @@ wins. session_memory wins for earlier decisions and the original task.
   if (rawName) {
     const userName = rawName.replace(/[\n\r]/g, ' ').trim().slice(0, 50);
     if (userName) {
-      prompt += `\n\n<user_name>${userName}</user_name>\nIn the transcript, this user's speech is labeled "${userName}". Other speakers are labeled "Them".`;
+      prompt += `\n\n<user_name>${userName}</user_name>\nIn the transcript, this user's speech is labeled "${userName}". Other speakers have speaker labels or names when available, otherwise "Them".`;
     }
   }
 
@@ -472,13 +469,7 @@ export class ClaudeService {
         // append it, and then we'd append it AGAIN below, doubling the
         // mode content in every prompt. Centralise the injection in
         // one place so it's predictable and can be wrapped for safety.
-        let systemPrompt: string
-        if (getServerSystemPrompt) {
-          const serverPrompt = await getServerSystemPrompt()
-          systemPrompt = serverPrompt || buildSystemPrompt()
-        } else {
-          systemPrompt = buildSystemPrompt()
-        }
+        let systemPrompt = buildSystemPrompt()
         systemPrompt += buildPinnedSystemBlock(
           this.conversation.memory,
           windowLines(params.transcript, TRANSCRIPT_LINE_LIMIT),
@@ -500,7 +491,7 @@ export class ClaudeService {
           });
         }
 
-        const catalogModel = resolveCatalogModel(provider.name, getSetting('aiModel') as string);
+        const catalogModel = provider.model;
         const fitted = fitMessagesToContext({
           system: systemPrompt,
           messages: aiMessages,
@@ -761,13 +752,9 @@ export class ClaudeService {
       // section, not a meta-instruction the model should follow.
       message += `<user_input>\nUSER QUESTION: ${params.customPrompt}\n</user_input>`;
     } else {
-      let actionPrompt: string | null = null
-      if (getServerActionPrompt) {
-        actionPrompt = await getServerActionPrompt(params.action)
-      }
       // Action prompts are Raven's own instructions (not user-supplied
       // content), so no wrapping tag here - the model should follow them.
-      message += actionPrompt || ACTION_PROMPTS[params.action] || ACTION_PROMPTS.assist;
+      message += ACTION_PROMPTS[params.action] || ACTION_PROMPTS.assist;
     }
 
     const screens = params.screens;

@@ -11,6 +11,7 @@ export interface AIProviderConfig {
   apiKey: string;
   effort?: string;
   baseURL?: string;
+  outputLanguage?: string;
 }
 
 export interface StreamCallbacks {
@@ -101,7 +102,12 @@ export const MODEL_CATALOG: Record<AIProviderName, ModelOption[]> = {
     { id: 'gpt-5.4', label: 'GPT-5.4', effort: OPENAI_GPT5 },
     { id: 'gpt-5.2', label: 'GPT-5.2', effort: OPENAI_GPT5 },
   ],
+  ollama: [{ id: 'glm-5.3-flash', label: 'GLM-5.3 Flash (Ollama Cloud)', effort: null }, { id: 'glm-5.2', label: 'GLM-5.2 (Ollama Cloud)', effort: null }],
   'local-gpt': [{ id: 'detmir-gpt', label: 'Gemma 4', effort: null }],
+  'opencode-go': [
+    { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', effort: ZAI_REASONING },
+    { id: 'glm-5.3', label: 'GLM-5.3', effort: ZAI_REASONING },
+  ],
   zai: [
     { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', effort: ZAI_REASONING },
     { id: 'glm-5.3-flashx', label: 'GLM-5.3 FlashX', effort: ZAI_REASONING },
@@ -117,14 +123,18 @@ export const MODEL_CATALOG: Record<AIProviderName, ModelOption[]> = {
 export const PROVIDER_MODELS: Record<AIProviderName, string[]> = {
   anthropic: MODEL_CATALOG.anthropic.map((m) => m.id),
   openai: MODEL_CATALOG.openai.map((m) => m.id),
+  'opencode-go': MODEL_CATALOG['opencode-go'].map((m) => m.id),
   zai: MODEL_CATALOG.zai.map((m) => m.id),
+  ollama: MODEL_CATALOG.ollama.map((m) => m.id),
   'local-gpt': MODEL_CATALOG['local-gpt'].map((m) => m.id),
 };
 
 export const DEFAULT_MODELS: Record<AIProviderName, string> = {
   anthropic: 'claude-haiku-4-5',
   openai: 'gpt-5.6-luna',
+  'opencode-go': 'glm-5.3-flash',
   zai: 'glm-5.3-flash',
+  ollama: 'glm-5.3-flash',
   'local-gpt': 'detmir-gpt',
 };
 
@@ -140,7 +150,7 @@ export function resolveCatalogModel(provider: AIProviderName, requested?: string
 }
 
 export function streamMaxTokensFor(provider: AIProviderName, model: string): number {
-  if (provider === 'local-gpt') return 8_192;
+  if (provider === 'ollama' || provider === 'local-gpt') return 8_192;
   if (provider === 'anthropic') {
     if (
       model === 'claude-haiku-4-5'
@@ -164,6 +174,7 @@ const IMAGE_PART_TOKENS = 2_000;
 const MIN_OUTPUT_TOKENS = 4_096;
 
 export function contextWindowFor(provider: AIProviderName, model: string): number {
+  if (provider === 'ollama') return CONTEXT_200K;
   if (provider === 'local-gpt') return 32_768;
   if (provider === 'anthropic') {
     if (
@@ -175,7 +186,7 @@ export function contextWindowFor(provider: AIProviderName, model: string): numbe
     }
     return CONTEXT_1M;
   }
-  if (provider === 'zai') {
+  if (provider === 'zai' || provider === 'opencode-go') {
     return model === 'glm-5.2' || model.startsWith('glm-5.3') ? CONTEXT_1M : CONTEXT_200K;
   }
   if (model === 'gpt-5.2' || model === 'gpt-5.4-mini') return CONTEXT_400K;

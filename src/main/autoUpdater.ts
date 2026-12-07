@@ -1,5 +1,7 @@
 import { autoUpdater } from 'electron-updater'
 import { ipcMain, app, BrowserWindow } from 'electron'
+import { existsSync } from 'fs'
+import { join } from 'path'
 import { createRequire } from 'module'
 import { createLogger } from './logger'
 
@@ -54,8 +56,9 @@ let started = false
 export function shouldRunElectronUpdater(opts: {
   packaged: boolean
   platform: NodeJS.Platform
+  configured: boolean
 }): boolean {
-  return opts.packaged
+  return opts.packaged && opts.configured
 }
 
 /** Test-only: allow initAutoUpdater() to run again in the same process. */
@@ -116,6 +119,7 @@ export function initAutoUpdater(): void {
   // included, now that we notarize) run the real ShipIt/NSIS updater.
   const shipIt = shouldRunElectronUpdater({
     packaged: app.isPackaged,
+    configured: existsSync(join(process.resourcesPath ?? '', 'app-update.yml')),
     platform: process.platform,
   })
 
@@ -162,7 +166,7 @@ export function initAutoUpdater(): void {
       broadcastState()
       return {
         success: true,
-        skipped: 'dev',
+        skipped: app.isPackaged ? 'local' : 'dev',
       }
     }
     try {
@@ -216,7 +220,7 @@ export function initAutoUpdater(): void {
   ipcMain.handle('update:get-state', () => state)
 
   if (!shipIt) {
-    log.debug('Updates disabled (unpackaged build) - skipping scheduled checks')
+    log.debug('Updates disabled (development or local build without update configuration) - skipping scheduled checks')
     return
   }
 

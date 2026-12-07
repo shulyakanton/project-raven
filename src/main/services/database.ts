@@ -14,6 +14,19 @@ import type { SessionScreenshot } from '../../shared/screenshots';
 
 const log = createLogger('Database');
 
+export interface VoiceProfile {
+  id: string;
+  name: string;
+  modelId: string;
+  embeddings: number[][];
+}
+
+export interface VoiceSample {
+  modelId: string;
+  embedding: number[];
+  seconds: number;
+}
+
 // Types
 export interface TranscriptEntry {
   id: string;
@@ -21,6 +34,8 @@ export interface TranscriptEntry {
   text: string;
   timestamp: number;
   isFinal: boolean;
+  speakerId?: string;
+  speakerProfileId?: string;
   speakerName?: string | null;
 }
 
@@ -574,6 +589,25 @@ class DatabaseService {
           ALTER TABLE sessions ADD COLUMN screenshots_json TEXT DEFAULT NULL;
         `,
       },
+      {
+        name: '024_add_local_voice_memory',
+        sql: `
+          CREATE TABLE voice_profiles (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            embeddings_json TEXT NOT NULL
+          );
+          CREATE TABLE session_voice_samples (
+            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            speaker_id TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            embedding_json TEXT NOT NULL,
+            seconds REAL NOT NULL,
+            PRIMARY KEY (session_id, speaker_id)
+          );
+        `,
+      },
     ];
 
     // Capture `this.db` to a local after the !null guard above so the
@@ -901,6 +935,41 @@ class DatabaseService {
       )
       .run(confirmedCutoff, staleCutoff);
     return result.changes;
+  }
+
+  getVoiceMemoryScope(): string { return this.dbPath; }
+
+  getVoiceProfiles(): VoiceProfile[] {
+    if (!this.db) return [];
+    const rows = this.db.prepare('SELECT id, name, model_id, embeddings_json FROM voice_profiles').all() as Array<{ id: string; name: string; model_id: string; embeddings_json: string }>;
+    return rows.map(r => ({ id: r.id, name: r.name, modelId: r.model_id, embeddings: JSON.parse(r.embeddings_json) as number[][] }));
+  }
+
+  saveVoiceProfile(profile: VoiceProfile): void {
+    if (!this.db) throw new Error('Database not initialized');
+    this.db.prepare('INSERT OR REPLACE INTO voice_profiles (id, name, model_id, embeddings_json) VALUES (?, ?, ?, ?)')
+      .run(profile.id, profile.name, profile.modelId, JSON.stringify(profile.embeddings));
+  }
+
+  forgetVoiceProfile(id: string): boolean {
+    return (this.db?.prepare('DELETE FROM voice_profiles WHERE id = ?').run(id).changes ?? 0) > 0;
+  }
+
+  clearVoiceMemory(): void {
+    this.db?.exec('DELETE FROM voice_profiles; DELETE FROM session_voice_samples;');
+  }
+
+  getVoiceSample(sessionId: string, speakerId: string): VoiceSample | null {
+    const row = this.db?.prepare('SELECT model_id, embedding_json, seconds FROM session_voice_samples WHERE session_id = ? AND speaker_id = ?')
+      .get(sessionId, speakerId) as { model_id: string; embedding_json: string; seconds: number } | undefined;
+    return row ? { modelId: row.model_id, embedding: JSON.parse(row.embedding_json) as number[], seconds: row.seconds } : null;
+  }
+
+  saveVoiceSample(sessionId: string, speakerId: string, sample: VoiceSample): void {
+    if (!this.db) throw new Error('Database not initialized');
+    this.db.prepare(`INSERT OR REPLACE INTO session_voice_samples (session_id, speaker_id, model_id, embedding_json, seconds)
+      SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?)`)
+      .run(sessionId, speakerId, sample.modelId, JSON.stringify(sample.embedding), sample.seconds, sessionId);
   }
 
   clearAllSessions(): void {

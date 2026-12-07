@@ -4,6 +4,11 @@ import { createLogger } from '../../../lib/logger'
 const log = createLogger('Settings:Audio')
 
 export function AudioTab() {
+  const [voices, setVoices] = useState<Array<{ id: string; name: string }>>([])
+  const [voiceError, setVoiceError] = useState('')
+  useEffect(() => {
+    void window.raven.voices.list().then(setVoices).catch(() => setVoiceError('Could not load remembered voices.'))
+  }, [])
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([])
   const [selectedMic, setSelectedMic] = useState<string>('')
   const [dropdownOpen, setDropdownOpen] = useState(false)
@@ -277,6 +282,23 @@ registerProcessor('pcm-capture-processor', PcmCaptureProcessor)
         Live recording uses your system default microphone; this selector
         applies to the mic test.
       </p>
+
+      <section className="rounded-xl border border-gray-200 p-4 space-y-3">
+        <h3 className="font-medium text-gray-900">Remembered voices</h3>
+        <p className="text-sm text-gray-500">Voice profiles stay on this Mac. Name a speaker after a meeting with at least six seconds of their speech. Incognito meetings do not save voice profiles.</p>
+        {voiceError && <p role="alert" className="text-sm text-red-600">{voiceError}</p>}
+        {voices.length === 0 && <p className="text-sm text-gray-500">No voices remembered yet.</p>}
+        {voices.map(voice => <div key={voice.id} className="flex items-center justify-between gap-3">
+          <span className="text-sm text-gray-800">{voice.name}</span>
+          <button type="button" aria-label={`Forget ${voice.name}`} className="text-sm text-red-600 hover:underline" onClick={async () => {
+            try {
+              const forgotten = await window.raven.voices.forget(voice.id)
+              if (forgotten !== true) throw new Error('Could not forget this voice.')
+              setVoices(prev => prev.filter(v => v.id !== voice.id)); setVoiceError('')
+            } catch { setVoiceError('Could not forget this voice.') }
+          }}>Forget</button>
+        </div>)}
+      </section>
 
       {/* Microphone Selection */}
       <div className="space-y-2">

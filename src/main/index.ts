@@ -1,5 +1,5 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, Menu } from 'electron'
-import { join, dirname } from 'path'
+import { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, Menu, dialog } from 'electron'
+import { basename, extname, join, dirname } from 'path'
 import { existsSync } from 'fs'
 import { fileURLToPath } from 'url'
 
@@ -72,6 +72,8 @@ import { fitScreenshot } from './services/screenshotFit'
 import { sessionManager } from './services/sessionManager'
 import { ensureActiveMode, createDefaultMode, migrateGeneralAssistantPromptV21 } from './services/builtinModes'
 import { initializeVendorFeatures, shutdownVendorFeatures } from './services/vendorFeatures'
+import { voiceMemory } from './services/voiceMemory'
+import { dictation, setupDictation } from './dictation'
 import { createTray, destroyTray, setTrayOnboarding, setTrayVisibility } from './trayManager'
 import { initAutoUpdater, stopAutoUpdater } from './autoUpdater'
 import { initAnalytics, shutdownAnalytics } from './analytics'
@@ -191,8 +193,8 @@ function registerGlobalHotkeys(
     }
   })
 
-  // Ask Raven (AI Suggestion): Cmd/Ctrl + Enter
-  const aiRegistered = globalShortcut.register(`${modifier}+Return`, () => {
+  // Ask Raven (AI Suggestion): Cmd/Ctrl + Shift + Enter
+  const aiRegistered = globalShortcut.register(`${modifier}+Shift+Return`, () => {
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       overlayWindow.webContents.send('hotkey:ai-suggestion')
       // Make sure overlay is visible when asking for help
@@ -228,51 +230,17 @@ function registerGlobalHotkeys(
     }
   })
 
-  // Move Overlay Panel: Cmd/Ctrl + Arrow Keys (sends to renderer to adjust CSS position)
-  globalShortcut.register(`${modifier}+Up`, () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey:move', 'up')
-    }
-  })
-  globalShortcut.register(`${modifier}+Down`, () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey:move', 'down')
-    }
-  })
-  globalShortcut.register(`${modifier}+Left`, () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey:move', 'left')
-    }
-  })
-  globalShortcut.register(`${modifier}+Right`, () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey:move', 'right')
-    }
-  })
-
-  // Scroll: Cmd/Ctrl + Shift + Arrow Keys
-  const scrollUpRegistered = globalShortcut.register(`${modifier}+Shift+Up`, () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey:scroll-up')
-    }
-  })
-
-  const scrollDownRegistered = globalShortcut.register(`${modifier}+Shift+Down`, () => {
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('hotkey:scroll-down')
-    }
-  })
-
   log.info('Hotkeys registered:', {
     visibility: visibilityRegistered,
     aiSuggestion: aiRegistered,
     recording: recordingRegistered,
-    clear: clearRegistered,
-    scrollUp: scrollUpRegistered,
-    scrollDown: scrollDownRegistered
+    clear: clearRegistered
   })
 
-  // Window move (Cmd+Arrow) registered above - requires Accessibility permission on macOS.
+  if (process.platform === 'darwin') {
+    try { dictation.setShortcut((getSetting('dictationShortcut') as string) || 'Alt+Space') }
+    catch (error) { void dialog.showMessageBox({ type: 'error', title: 'Raven Dictation', message: error instanceof Error ? error.message : 'Dictation shortcut unavailable.' }) }
+  }
 
   // If the PRIMARY hotkeys failed to register, the likely cause is:
   //   - macOS Accessibility permission not granted (common on first run)
@@ -287,7 +255,7 @@ function registerGlobalHotkeys(
     const failed: string[] = []
     if (!recordingRegistered) failed.push(`${modifier}+Shift+Space (toggle recording)`)
     if (!visibilityRegistered) failed.push(`${modifier}+\\ (toggle visibility)`)
-    if (!aiRegistered) failed.push(`${modifier}+Return (ask Raven)`)
+    if (!aiRegistered) failed.push(`${modifier}+Shift+Return (ask Raven)`)
     const payload = {
       id: `hotkey-fail-${Date.now()}`,
       title: 'Some shortcuts are disabled',
@@ -363,7 +331,7 @@ function boot(): void {
     registerGlobalHotkeys(dashboard, overlay)
     // Only run meeting detection for fully-onboarded users; the poller
     // self-gates on the meetingAutoStart setting and active-session state.
-    startMeetingDetector()
+    startMeetingDetector(() => audioManager.stopAfterMeeting())
   }
 
   if (!shouldShowOverlayNow) {
@@ -382,7 +350,7 @@ function boot(): void {
     if (process.platform === 'win32') showOverlayWindow()
     else overlay.show()
     registerGlobalHotkeys(dashboard, overlay)
-    startMeetingDetector()
+    startMeetingDetector(() => audioManager.stopAfterMeeting())
     setTrayOnboarding(false)
   })
 
@@ -408,6 +376,7 @@ function boot(): void {
 }
 
 app.whenReady().then(() => {
+  setupDictation()
   if (process.platform === 'win32') {
     Menu.setApplicationMenu(null)
   }
@@ -455,6 +424,31 @@ app.whenReady().then(() => {
   }, EMBEDDING_MIGRATION_BOOT_DELAY_MS)
 
   // Session IPC handlers
+  let importingRecording = false
+  safeHandle('sessions:import-recording', async () => {
+    if (importingRecording) throw new Error('A recording is already being imported.')
+    if (getSetting('incognitoMode')) throw new Error('Turn off Incognito to save an imported recording.')
+    importingRecording = true
+    try {
+      const options = { title: 'Import recording', properties: ['openFile' as const] }
+      const dashboard = getDashboardWindow()
+      const selection = await (dashboard ? dialog.showOpenDialog(dashboard, options) : dialog.showOpenDialog(options))
+      const path = selection.filePaths[0]
+      if (selection.canceled || !path) return null
+      const { transcribeRecording } = await import('./services/fileTranscription')
+      const recording = await transcribeRecording(path, {
+        language: getSetting('transcriptionLanguage') || 'multi',
+        vocabulary: getSetting('vocabulary') || '',
+        preferredProvider: getSetting('sttProvider'),
+        deepgramKey: getSetting('deepgramApiKey'),
+        assemblyKey: getSetting('assemblyaiApiKey'),
+      })
+      return { id: sessionManager.saveImportedRecording(basename(path, extname(path)), recording).id }
+    } finally {
+      importingRecording = false
+    }
+  })
+
   safeHandle('sessions:create', (session: Omit<Session, 'createdAt'>) => {
     return databaseService.createSession(session)
   })
@@ -464,6 +458,15 @@ app.whenReady().then(() => {
     sessionManager.syncSessionToCloud(id)
     return true
   })
+
+  safeHandle('sessions:rename-speaker', (id: string, speakerId: string, name: string) => {
+    const memory = sessionManager.renameSpeaker(id, speakerId, name)
+    BrowserWindow.getAllWindows().forEach(win => win.webContents.send('sessions:list-updated'))
+    return { success: true, ...memory }
+  })
+
+  safeHandle('voices:list', () => voiceMemory.list())
+  safeHandle('voices:forget', (id: unknown) => voiceMemory.forget(id))
 
   safeHandle('sessions:get', (id: string) => {
     return databaseService.getSession(id)
@@ -573,8 +576,13 @@ app.whenReady().then(() => {
     return sessionManager.generateTitle(sessionId)
   })
 
-  safeHandle('sessions:regenerate-summary', async (sessionId: string) => {
-    return sessionManager.generateAndStoreNotes(sessionId)
+  safeHandle('sessions:summary-models', async () => {
+    const { getSummaryModelOptions } = await import('./services/ai/providerFactory')
+    return getSummaryModelOptions()
+  })
+
+  safeHandle('sessions:regenerate-summary', async (sessionId: string, selection?: string) => {
+    return sessionManager.generateAndStoreNotes(sessionId, selection)
   })
 
   inflightHandle('sessions:draft-followup', async (sessionId: string) => {
@@ -584,7 +592,7 @@ app.whenReady().then(() => {
     const displayName = (getSetting('displayName') as string) || 'You'
     const transcript = session.transcript
       .filter((entry) => entry.isFinal)
-      .map((entry) => `${entry.source === 'mic' ? displayName : 'Them'}: ${entry.text}`)
+      .map((entry) => `${entry.source === 'mic' ? displayName : (entry.speakerName || 'Them')}: ${entry.text}`)
       .join('\n')
 
     const { draftFollowupEmail } = await import('./services/followupEmailService')
@@ -686,7 +694,7 @@ app.whenReady().then(() => {
           const displayName = (getSetting('displayName') as string) || 'You'
           const transcript = session.transcript
             .filter((entry) => entry.isFinal)
-            .map((entry) => `${entry.source === 'mic' ? displayName : 'Them'}: ${entry.text}`)
+            .map((entry) => `${entry.source === 'mic' ? displayName : (entry.speakerName || 'Them')}: ${entry.text}`)
             .join('\n')
           const { askSessionScoped } = await import('./services/sessionQaService')
           finish(await askSessionScoped({ question, transcript, summary, recent, onToken }))
@@ -1143,7 +1151,7 @@ app.whenReady().then(() => {
 
     try {
       const { default: WebSocketModule } = await import('ws')
-      const transcriptionLanguage = (store.get('transcriptionLanguage') as string) || 'en'
+      const transcriptionLanguage = (store.get('transcriptionLanguage') as string) || 'multi'
 
       const params = new URLSearchParams({
         model: 'nova-3',
@@ -1283,7 +1291,14 @@ app.whenReady().then(() => {
 
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (dictation.hasUnfinishedAudio() && dialog.showMessageBoxSync({
+    type: 'question', title: 'Raven Dictation', message: 'Dictation has unfinished audio.',
+    detail: 'Keep Raven open to finish or retry. Quitting will discard this dictation.',
+    buttons: ['Keep Raven Open', 'Discard Dictation and Quit'], defaultId: 0, cancelId: 0,
+  }) === 0) { event.preventDefault(); return }
+  dictation.dispose()
+  voiceMemory.dispose()
   destroyTray()
   stopAutoUpdater()
   stopMeetingDetector()

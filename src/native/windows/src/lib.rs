@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+    GetWindowLongPtrW, IsWindow, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
@@ -29,6 +29,11 @@ static MIC_STOP_FLAG: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 #[napi]
 pub fn is_system_audio_available() -> bool {
     true
+}
+
+#[napi]
+pub fn window_exists(handle: i64) -> bool {
+    unsafe { IsWindow(HWND(handle as isize)).as_bool() }
 }
 
 #[napi]

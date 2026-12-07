@@ -25,6 +25,8 @@ interface TranscriptEntry {
   source: AudioSource
   text: string
   speaker: 'you' | 'them'
+  speakerId?: string
+  speakerName?: string | null
   timestamp: number
   isFinal: boolean
 }
@@ -307,6 +309,7 @@ export class AssemblyAITranscriptionService {
     const lastEntry = this.transcriptEntries[this.transcriptEntries.length - 1]
     const shouldMerge = lastEntry
       && lastEntry.speaker === speaker
+      && !lastEntry.speakerId
       && (now - lastEntry.timestamp) < TRANSCRIPT_MERGE_WINDOW_MS
 
     if (shouldMerge && lastEntry) {
@@ -403,7 +406,7 @@ export class AssemblyAITranscriptionService {
       ? this.transcriptEntries
       : this.transcriptEntries.filter(e => e.source === source)
     return filtered
-      .map(e => `${e.speaker === 'you' ? displayName : 'Them'}: ${e.text}`)
+      .map(e => `${e.speaker === 'you' ? displayName : (e.speakerName || 'Them')}: ${e.text}`)
       .join('\n')
   }
 
@@ -417,12 +420,13 @@ export class AssemblyAITranscriptionService {
    * Preload a resumed session's saved transcript (see
    * TranscriptionService.seedTranscript; same contract).
    */
-  seedTranscript(entries: ReadonlyArray<{ id: string; source: AudioSource; text: string; timestamp: number; isFinal: boolean }>): void {
+  seedTranscript(entries: ReadonlyArray<{ id: string; source: AudioSource; text: string; timestamp: number; isFinal: boolean; speakerId?: string; speakerName?: string | null }>): void {
     this.transcriptEntries = entries
       .filter((e) => e.isFinal && e.text.trim())
       .map((e): TranscriptEntry => ({
         id: e.id,
         source: e.source,
+        ...(e.speakerId ? { speakerId: e.speakerId, speakerName: e.speakerName } : {}),
         text: e.text,
         speaker: e.source === 'mic' ? 'you' : 'them',
         timestamp: e.timestamp,
@@ -436,7 +440,7 @@ export class AssemblyAITranscriptionService {
   private getFullTranscriptText(): string {
     const displayName = (getSetting('displayName') as string) || 'You'
     return this.transcriptEntries
-      .map(e => `${e.speaker === 'you' ? displayName : 'Them'}: ${e.text}`)
+      .map(e => `${e.speaker === 'you' ? displayName : (e.speakerName || 'Them')}: ${e.text}`)
       .join('\n')
   }
 

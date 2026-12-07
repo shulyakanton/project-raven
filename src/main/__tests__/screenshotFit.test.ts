@@ -28,7 +28,9 @@ describe('fitScreenshot', () => {
     mockCreate.mockReturnValue(fakeImage(1440, 900, { png: 0, jpeg: 0 }))
     const input = bytes(300_000)
 
-    expect(fitScreenshot(input, 'image/png')).toEqual({ bytes: input, mediaType: 'image/png' })
+    const result = fitScreenshot(input, 'image/png')
+    expect(result.bytes).toBe(input)
+    expect(result.mediaType).toBe('image/png')
   })
 
   it('scales a Retina screenshot down to a 2576 px long edge and keeps PNG when it fits', () => {
@@ -57,6 +59,8 @@ describe('fitScreenshot', () => {
     mockCreate.mockReturnValue({ isEmpty: () => true })
     const input = bytes(2_000_000)
 
-    expect(fitScreenshot(input, 'image/jpeg')).toEqual({ bytes: input, mediaType: 'image/jpeg' })
+    const result = fitScreenshot(input, 'image/jpeg')
+    expect(result.bytes).toBe(input)
+    expect(result.mediaType).toBe('image/jpeg')
   })
 })

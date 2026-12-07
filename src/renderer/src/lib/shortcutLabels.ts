@@ -23,7 +23,7 @@ export function shortcutKeycaps(action: ShortcutAction, isMac: boolean): string[
     case 'visibility':
       return [mod, '\\']
     case 'assist':
-      return [mod, '↵']
+      return [mod, '⇧', '↵']
     case 'recording':
       return [mod, '⇧', 'Space']
     case 'clear':

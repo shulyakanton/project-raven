@@ -1,7 +1,7 @@
 {
   "name": "project-raven",
   "private": true,
-  "version": "2.5.0",
+  "version": "2.5.2",
   "description": "Open-source AI meeting assistant with real-time transcription and intelligent suggestions, invisible to screen sharing.",
   "author": "Laxcorp Research <hello@laxcorpresearch.com>",
   "license": "MIT",
@@ -42,7 +42,8 @@
     "test:all": "vitest run && npx playwright test --config e2e/playwright.config.ts",
     "preview": "vite preview",
     "build:aec": "cd src/native/aec && npm install --cache /tmp/npm-cache-aec && npx cmake-js compile",
-    "build:swift": "cd src/native/swift/AudioCapture && swift build -c release"
+    "build:swift": "cd src/native/swift/AudioCapture && swift build -c release",
+    "build:mac:local": "tsc && vite build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dir --arm64 -c.mac.identity=null"
   },
   "overrides": {
     "protobufjs": "^7.6.0",
@@ -75,12 +76,14 @@
     "rehype-highlight": "^7.0.2",
     "rehype-katex": "^7.0.1",
     "remark-math": "^6.0.0",
+    "sherpa-onnx-node": "2.0.1",
     "utf-8-validate": "^6.0.6",
     "uuid": "^13.0.0",
     "ws": "^8.19.0",
     "zustand": "^5.0.11"
   },
   "devDependencies": {
+    "@electron/osx-sign": "^1.3.3",
     "@electron/rebuild": "^4.0.3",
     "@playwright/test": "^1.58.2",
     "@tailwindcss/cli": "^4.1.18",

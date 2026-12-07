@@ -3,7 +3,7 @@ import { AI_PROVIDERS, type AIProviderName } from '../../../shared/aiSlots'
 export interface LlmKeyValidationPlan {
   primary: AIProviderName
   primaryKey: string
-  extras?: { openaiKey?: string; zaiKey?: string; localGptKey?: string }
+  extras?: { openaiKey?: string; zaiKey?: string; opencodeGoKey?: string; ollamaKey?: string; localGptKey?: string }
 }
 
 /**
@@ -15,13 +15,17 @@ export function planLlmKeyValidation(keys: Partial<Record<AIProviderName, string
     anthropic: (keys.anthropic ?? '').trim(),
     openai: (keys.openai ?? '').trim(),
     zai: (keys.zai ?? '').trim(),
+    'opencode-go': (keys['opencode-go'] ?? '').trim(),
+    ollama: (keys.ollama ?? '').trim(),
     'local-gpt': (keys['local-gpt'] ?? '').trim(),
   }
   const primary = AI_PROVIDERS.find((p) => trimmed[p].length > 0)
   if (!primary) return null
 
-  const extras: { openaiKey?: string; zaiKey?: string; localGptKey?: string } = {}
+  const extras: { openaiKey?: string; zaiKey?: string; opencodeGoKey?: string; ollamaKey?: string; localGptKey?: string } = {}
   if (primary !== 'openai' && trimmed.openai) extras.openaiKey = trimmed.openai
+  if (primary !== 'opencode-go' && trimmed['opencode-go']) extras.opencodeGoKey = trimmed['opencode-go']
+  if (primary !== 'ollama' && trimmed.ollama) extras.ollamaKey = trimmed.ollama
   if (primary !== 'zai' && trimmed.zai) extras.zaiKey = trimmed.zai
   if (primary !== 'local-gpt' && trimmed['local-gpt']) extras.localGptKey = trimmed['local-gpt']
 

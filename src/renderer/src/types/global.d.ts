@@ -1,3 +1,7 @@
+import type { SummaryModelOptions } from '../../../shared/aiSlots';
+import type { ChatGptSlot, ChatGptStatus } from '../../../shared/chatGpt';
+
+type ChatGptIpc<T> = Promise<T | { __ipcError: true; error: string }>;
 import type { AskConversationState } from '../lib/useAskConversation';
 
 interface SessionScreenshot {
@@ -15,6 +19,8 @@ interface TranscriptEntry {
   text: string;
   timestamp: number;
   isFinal: boolean;
+  speakerId?: string;
+  speakerProfileId?: string;
   speakerName?: string | null;
 }
 
@@ -73,6 +79,18 @@ interface SessionMessage {
 declare global {
   interface Window {
     raven: {
+      dictation: {
+        getState: () => Promise<{ shortcut: string; status: string }>;
+        setShortcut: (shortcut: string) => Promise<{ success: boolean; error?: string }>;
+        suspendShortcut: () => Promise<void>;
+        resumeShortcut: () => Promise<void>;
+      };
+      chatGpt: {
+        status: () => ChatGptIpc<ChatGptStatus>;
+        connect: () => ChatGptIpc<ChatGptStatus>;
+        disconnect: () => ChatGptIpc<{ revoked: boolean }>;
+        selectModel: (slot: ChatGptSlot, id: string) => ChatGptIpc<ChatGptStatus>;
+      };
       storeGetAll: () => Promise<Record<string, unknown>>;
       storeGet: (key: string) => Promise<unknown>;
       storeSet: (key: string, value: unknown) => Promise<boolean>;
@@ -81,7 +99,7 @@ declare global {
         deepgramKey: string,
         anthropicKey: string,
         openaiKey?: string,
-        extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; localGptApiKey?: string },
+        extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; opencodeGoApiKey?: string; ollamaApiKey?: string; localGptApiKey?: string },
       ) => Promise<boolean>;
       apiKeysHas: () => Promise<boolean>;
       apiKeysClear: () => Promise<boolean>;
@@ -99,10 +117,10 @@ declare global {
       validateApiKeys: (deepgramKey: string, anthropicKey: string) => Promise<{ valid: boolean; error?: string }>;
       validateKeys: (
         deepgramKey: string,
-        aiProvider: 'anthropic' | 'openai' | 'zai' | 'local-gpt',
+        aiProvider: 'anthropic' | 'openai' | 'zai' | 'ollama' | 'local-gpt' | 'opencode-go',
         aiKey: string,
-        extras?: { openaiKey?: string; zaiKey?: string; localGptKey?: string; gemma4BaseUrl?: string },
-      ) => Promise<{ valid: boolean; error?: string; deepgramError?: string; aiError?: string; openaiError?: string; zaiError?: string; localGptError?: string; throttled?: boolean }>;
+        extras?: { openaiKey?: string; zaiKey?: string; opencodeGoKey?: string; ollamaKey?: string; localGptKey?: string; gemma4BaseUrl?: string },
+      ) => Promise<{ valid: boolean; error?: string; deepgramError?: string; aiError?: string; openaiError?: string; zaiError?: string; opencodeGoError?: string; ollamaError?: string; localGptError?: string; throttled?: boolean }>;
       validateAssemblyAIKey: (apiKey: string) => Promise<{ valid: boolean; error?: string }>;
       validateRecallKey: (apiKey: string, apiUrl?: string) => Promise<{ valid: boolean; error?: string }>;
       openExternal: (url: string) => Promise<boolean>;
@@ -168,7 +186,10 @@ declare global {
         remove: (sessionId: string, id: string) => Promise<ScreenshotResult<true>>;
         onChanged: (cb: (sessionId: string) => void) => () => void;
       };
+      voices: { list: () => Promise<Array<{ id: string; name: string }>>; forget: (id: string) => Promise<boolean> };
       sessions: {
+        importRecording: () => Promise<{ id: string } | { __ipcError: true; error: string } | null>;
+        renameSpeaker: (id: string, speakerId: string, name: string) => Promise<{ success?: boolean; error?: string; remembered?: boolean; message?: string }>;
         create: (session: Omit<Session, 'createdAt'>) => Promise<Session>;
         update: (id: string, updates: Partial<Session>) => Promise<boolean>;
         get: (id: string) => Promise<Session | null>;
@@ -177,7 +198,8 @@ declare global {
         getMessages: (sessionId: string) => Promise<SessionMessage[]>;
         addMessage: (sessionId: string, role: 'user' | 'assistant', content: string) => Promise<SessionMessage>;
         delete: (id: string) => Promise<boolean>;
-        regenerateSummary: (id: string) => Promise<boolean>;
+        summaryModels: () => Promise<SummaryModelOptions | { __ipcError: true; error: string }>;
+        regenerateSummary: (id: string, selection?: string) => Promise<boolean | { __ipcError: true; error: string }>;
         draftFollowup: (id: string) => Promise<{ email?: string; error?: string }>;
         sendSummary: (id: string) => Promise<{ ok: boolean; error?: string }>;
         export: (

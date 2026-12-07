@@ -9,8 +9,8 @@
  * after AEC (YouTube on speakers otherwise lands in "You").
  */
 
-import { ipcMain, systemPreferences } from 'electron'
-import { spawn, type ChildProcessByStdio } from 'child_process'
+import { app, ipcMain, systemPreferences } from 'electron'
+import { execFile, spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable } from 'stream'
 import { existsSync } from 'fs'
 import { join } from 'path'
@@ -240,6 +240,8 @@ function initAec(): void {
   if (mod) {
     try {
       const pluginPath = getGstPluginPath()
+      // Packaged builds use bundled plugins instead of scanning unrelated system plugins.
+      if (app.isPackaged && pluginPath) process.env.GST_PLUGIN_SYSTEM_PATH = pluginPath
       log.info(`GStreamer plugin path: ${pluginPath || '(system default)'}`)
       mod.init(pluginPath)
       aecInitialized = true
@@ -424,6 +426,7 @@ export function setProcessedAudioCallback(callback: ProcessedAudioCallback): voi
 }
 
 interface WindowsAudioModule {
+  windowExists?: (handle: number) => boolean
   isSystemAudioAvailable: () => boolean
   hasPermission: () => boolean
   requestPermission: () => boolean
@@ -434,7 +437,7 @@ interface WindowsAudioModule {
   stopMicCapture: () => boolean
 }
 
-function getBinaryPath(): string | null {
+export function getBinaryPath(): string | null {
   if (!isMac) return null
 
   const devPath = join(
@@ -454,6 +457,28 @@ function getBinaryPath(): string | null {
   if (existsSync(packagedPath)) return packagedPath
 
   return null
+}
+
+type MeetingWindowState = 'closed' | 'input' | 'output' | 'idle' | 'unknown'
+
+/** Confirm closure, or check the calling application's own audio clients on macOS. */
+export async function meetingWindowState(sourceId: string, previousOwner = 0): Promise<{ state: MeetingWindowState; owner: number }> {
+  const unknown = { state: 'unknown' as const, owner: previousOwner }
+  const handle = /^window:(\d+):/.exec(sourceId)?.[1]
+  if (!handle) return unknown
+  if (isWindows) return { state: loadWindowsModule()?.windowExists?.(Number(handle)) === false ? 'closed' : 'unknown', owner: 0 }
+  const binary = getBinaryPath()
+  if (!binary) return unknown
+  return new Promise(resolve => {
+    // An older helper handles --frontmost and exits safely without starting capture.
+    execFile(binary, ['--meeting-window', handle, String(previousOwner), '--frontmost'], { timeout: 2500 }, (err, stdout) => {
+      const [pid, state] = stdout.trim().split(' ')
+      const owner = Number(pid) || previousOwner
+      if (!err && (state === 'closed' || state === 'input' || state === 'output' || state === 'idle' || state === 'unknown')) {
+        resolve({ state, owner })
+      } else resolve(unknown)
+    })
+  })
 }
 
 function loadWindowsModule(): WindowsAudioModule | null {

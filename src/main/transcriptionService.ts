@@ -5,7 +5,10 @@
  */
 
 import { BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
 import type WebSocket from 'ws';
+import { VoiceCapture } from './services/voiceCapture';
+import { voiceMemory } from './services/voiceMemory';
 import { sessionManager } from './services/sessionManager';
 import { getSetting } from './store';
 import { createLogger } from './logger';
@@ -22,6 +25,9 @@ interface TranscriptEntry {
   source: AudioSource;
   text: string;
   speaker: 'you' | 'them';
+  speakerId?: string;
+  speakerProfileId?: string;
+  speakerName?: string | null;
   timestamp: number;
   isFinal: boolean;
 }
@@ -50,6 +56,11 @@ export class TranscriptionService {
   private apiKey: string = '';
   private transcriptEntries: TranscriptEntry[] = [];
   private isActive = false;
+  private systemSpeakers = new Map<number, { speakerId: string; speakerName: string; speakerProfileId?: string }>();
+  private nextSpeakerNumber = 1;
+  private defaultSpeakerNames = new Map<string, string>();
+  private voiceCapture: VoiceCapture | null = null;
+  private voiceJobs = new Set<Promise<void>>();
 
   setWindows(dashboard: BrowserWindow | null, overlay: BrowserWindow | null): void {
     this.dashboardWindow = dashboard;
@@ -97,7 +108,7 @@ export class TranscriptionService {
     try {
       const { default: WebSocketModule } = await import('ws');
 
-      const transcriptionLanguage = (getSetting('transcriptionLanguage') as string) || 'en';
+      const transcriptionLanguage = (getSetting('transcriptionLanguage') as string) || 'multi';
 
       const params = new URLSearchParams({
         model: 'nova-3',
@@ -105,16 +116,19 @@ export class TranscriptionService {
         smart_format: 'true',
         interim_results: 'true',
         punctuate: 'true',
-        // Diarize is unused for You/Them: those labels are capture
-        // source (mic vs system), not Deepgram speaker_id. A pause on
-        // the same person mints a new id and used to flip You → Them.
-        diarize: 'false',
         sample_rate: String(AUDIO_SAMPLE_RATE),
         channels: String(AUDIO_CHANNELS),
         encoding: 'linear16',
         endpointing: String(DEEPGRAM_ENDPOINTING_MS),
         utterance_end_ms: String(DEEPGRAM_UTTERANCE_END_MS),
       });
+
+      // Provider speaker IDs are scoped to a WebSocket, not a person across reconnects.
+      if (source === 'system') {
+        params.set('diarize_model', 'v1');
+        this.voiceCapture = new VoiceCapture((id, pcm) => this.recognizeVoice(id, pcm));
+        this.systemSpeakers.clear();
+      }
 
       // Inject keyterms (brand name + user vocabulary) for nova-3's
       // Keyword Prompting feature. Free-tier path talks directly to
@@ -248,7 +262,7 @@ export class TranscriptionService {
       channel?: {
         alternatives?: Array<{
           transcript?: string
-          words?: Array<{ speaker?: number }>
+          words?: Array<{ speaker?: number; word?: string; punctuated_word?: string; start?: number; end?: number }>
         }>
       }
       is_final?: boolean
@@ -268,55 +282,81 @@ export class TranscriptionService {
     const isFinal = !!data.is_final;
     const state = source === 'mic' ? this.micConnection : this.systemConnection;
 
-    // You = mic capture, Them = system-audio capture. Deepgram
-    // speaker_id is ignored: a pause on the same talker often mints a
-    // new id, which used to retag the rest of the user's sentence as Them.
     const speaker: 'you' | 'them' = source === 'mic' ? 'you' : 'them';
+    const turns: Array<{ text: string; speakerId?: string; speakerName?: string; speakerProfileId?: string; start?: number; end?: number }> = [];
+    const words = data.channel?.alternatives?.[0]?.words;
+    if (isFinal && source === 'system' && words?.length && words.every(w => w.punctuated_word || w.word)) {
+      for (const word of words) {
+        const number = word.speaker;
+        let identity: { speakerId: string; speakerName: string; speakerProfileId?: string } | undefined;
+        if (typeof number === 'number' && Number.isSafeInteger(number) && number >= 0) {
+          identity = this.systemSpeakers.get(number);
+          if (!identity) {
+            identity = { speakerId: randomUUID(), speakerName: `Speaker ${this.nextSpeakerNumber++}` };
+            this.systemSpeakers.set(number, identity);
+            this.defaultSpeakerNames.set(identity.speakerId, identity.speakerName);
+          }
+        }
+        const last = turns.at(-1);
+        const text = (word.punctuated_word || word.word)!;
+        if (last && last.speakerId === identity?.speakerId) { last.text += ` ${text}`; last.end = word.end; }
+        else turns.push({ text, ...identity, start: word.start, end: word.end });
+      }
+      // Preserve Deepgram smart formatting when no speaker boundary splits the result.
+      if (turns.length === 1) turns[0].text = transcript;
+    } else turns.push({ text: transcript });
 
     if (isFinal) {
       const now = Date.now();
 
-      const lastEntry = this.transcriptEntries[this.transcriptEntries.length - 1];
-      const shouldMerge = lastEntry
-        && lastEntry.speaker === speaker
-        && (now - lastEntry.timestamp) < TRANSCRIPT_MERGE_WINDOW_MS;
+      for (const turn of turns) {
+        const lastEntry = this.transcriptEntries[this.transcriptEntries.length - 1];
+        const shouldMerge = lastEntry
+          && lastEntry.speaker === speaker
+          && lastEntry.speakerId === turn.speakerId
+          && (now - lastEntry.timestamp) < TRANSCRIPT_MERGE_WINDOW_MS;
 
-      if (shouldMerge && lastEntry) {
-        lastEntry.text = `${lastEntry.text} ${transcript}`;
-        lastEntry.timestamp = now;
-      } else {
-        if (this.transcriptEntries.length >= MAX_TRANSCRIPT_ENTRIES) {
-          const dropped = this.transcriptEntries.length - Math.floor(MAX_TRANSCRIPT_ENTRIES * 0.8);
-          log.warn(`Transcript cap reached (${MAX_TRANSCRIPT_ENTRIES}) - dropping ${dropped} oldest entries`);
-          this.transcriptEntries = this.transcriptEntries.slice(-Math.floor(MAX_TRANSCRIPT_ENTRIES * 0.8));
+        if (shouldMerge && lastEntry) {
+          lastEntry.text = `${lastEntry.text} ${turn.text}`;
+          lastEntry.timestamp = now;
+        } else {
+          if (this.transcriptEntries.length >= MAX_TRANSCRIPT_ENTRIES) {
+            const dropped = this.transcriptEntries.length - Math.floor(MAX_TRANSCRIPT_ENTRIES * 0.8);
+            log.warn(`Transcript cap reached (${MAX_TRANSCRIPT_ENTRIES}) - dropping ${dropped} oldest entries`);
+            this.transcriptEntries = this.transcriptEntries.slice(-Math.floor(MAX_TRANSCRIPT_ENTRIES * 0.8));
+          }
+          const entry: TranscriptEntry = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            source,
+            ...turn,
+            speaker,
+            timestamp: now,
+            isFinal: true,
+          };
+          this.transcriptEntries.push(entry);
         }
-        const entry: TranscriptEntry = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          source,
-          text: transcript,
-          speaker,
-          timestamp: now,
+
+        state.currentInterim = '';
+
+        const latestEntry = this.transcriptEntries[this.transcriptEntries.length - 1];
+        sessionManager.addTranscriptEntry({
+          id: latestEntry.id,
+          source: latestEntry.source,
+          text: latestEntry.text,
+          timestamp: latestEntry.timestamp,
+          isFinal: latestEntry.isFinal,
+          speakerId: latestEntry.speakerId,
+          speakerName: latestEntry.speakerName,
+          speakerProfileId: latestEntry.speakerProfileId,
+        });
+
+        this.broadcastTranscript({
+          entry: this.transcriptEntries[this.transcriptEntries.length - 1],
           isFinal: true,
-        };
-        this.transcriptEntries.push(entry);
+          fullTranscript: this.getFullTranscriptText(),
+        });
+        if (turn.speakerId && typeof turn.start === 'number' && typeof turn.end === 'number') this.voiceCapture?.addSpeech(turn.speakerId, turn.start, turn.end);
       }
-
-      state.currentInterim = '';
-
-      const latestEntry = this.transcriptEntries[this.transcriptEntries.length - 1];
-      sessionManager.addTranscriptEntry({
-        id: latestEntry.id,
-        source: latestEntry.source,
-        text: latestEntry.text,
-        timestamp: latestEntry.timestamp,
-        isFinal: latestEntry.isFinal,
-      });
-
-      this.broadcastTranscript({
-        entry: this.transcriptEntries[this.transcriptEntries.length - 1],
-        isFinal: true,
-        fullTranscript: this.getFullTranscriptText(),
-      });
     } else {
       state.currentInterim = transcript;
 
@@ -347,6 +387,29 @@ export class TranscriptionService {
     }
   }
 
+  private recognizeVoice(speakerId: string, pcm: Buffer): void {
+    const session = sessionManager.getActiveSession();
+    if (!session) return;
+    const sessionId = session.id;
+    const persist = !sessionManager.isIncognitoSession();
+    const job = voiceMemory.analyze(sessionId, speakerId, pcm, persist).then(profile => {
+      if (sessionManager.getActiveSession()?.id !== sessionId) return;
+      const name = profile?.name || this.defaultSpeakerNames.get(speakerId);
+      if (!name) return;
+      for (const identity of this.systemSpeakers.values()) {
+        if (identity.speakerId === speakerId) { identity.speakerName = name; identity.speakerProfileId = profile?.id; }
+      }
+      for (const entry of this.transcriptEntries) {
+        if (entry.speakerId !== speakerId) continue;
+        entry.speakerName = name; entry.speakerProfileId = profile?.id;
+        sessionManager.addTranscriptEntry(entry);
+        this.broadcastTranscript({ entry, isFinal: true, fullTranscript: this.getFullTranscriptText() });
+      }
+    }).catch(() => log.warn('Voice recognition unavailable; keeping numbered speaker labels.'));
+    this.voiceJobs.add(job);
+    void job.finally(() => this.voiceJobs.delete(job));
+  }
+
   /**
    * Send audio data to the appropriate Deepgram connection.
    */
@@ -366,7 +429,7 @@ export class TranscriptionService {
     if (state.pendingAudio && state.pendingAudio.length > 0) {
       log.info(`${source} flushing ${state.pendingAudio.length} buffered chunks after reconnect`);
       for (const pending of state.pendingAudio) {
-        try { state.ws.send(pending); } catch { break; }
+        try { state.ws.send(pending); if (source === 'system') this.voiceCapture?.append(pending); } catch { break; }
       }
       state.pendingAudio = [];
     }
@@ -379,6 +442,7 @@ export class TranscriptionService {
         log.debug(`${source} send #${state.sendCount}: ${buf.byteLength} bytes, first10max=${maxVal}, first5=[${Array.from(samples).slice(0, 5)}]`);
       }
       state.ws.send(buf);
+      if (source === 'system') this.voiceCapture?.append(buf);
     } catch (err) {
       log.error(`${source} send error:`, err);
     }
@@ -390,6 +454,8 @@ export class TranscriptionService {
       this.stopConnection(this.micConnection),
       this.stopConnection(this.systemConnection),
     ]);
+    await Promise.allSettled([...this.voiceJobs]);
+    this.voiceCapture = null;
     this.micConnection.reconnectAttempts = 0;
     this.systemConnection.reconnectAttempts = 0;
     log.info('All connections stopped');
@@ -460,7 +526,7 @@ export class TranscriptionService {
   private getFullTranscriptText(): string {
     const displayName = getSetting('displayName') || 'You';
     return this.transcriptEntries
-      .map((e) => `${e.speaker === 'you' ? displayName : 'Them'}: ${e.text}`)
+      .map((e) => `${e.speaker === 'you' ? displayName : (e.speakerName || 'Them')}: ${e.text}`)
       .join('\n');
   }
 
@@ -470,12 +536,16 @@ export class TranscriptionService {
       ? this.transcriptEntries
       : this.transcriptEntries.filter(e => e.source === source);
     return filtered
-      .map(e => `${e.speaker === 'you' ? displayName : 'Them'}: ${e.text}`)
+      .map(e => `${e.speaker === 'you' ? displayName : (e.speakerName || 'Them')}: ${e.text}`)
       .join('\n');
   }
 
   clearTranscript(): void {
     this.transcriptEntries = [];
+    this.systemSpeakers.clear();
+    this.defaultSpeakerNames.clear();
+    this.voiceCapture = null;
+    this.nextSpeakerNumber = 1;
     this.micConnection.currentInterim = '';
     this.systemConnection.currentInterim = '';
   }
@@ -486,18 +556,25 @@ export class TranscriptionService {
    * only finals are kept and speaker is re-derived from capture source,
    * which is how live entries are labelled too.
    */
-  seedTranscript(entries: ReadonlyArray<{ id: string; source: AudioSource; text: string; timestamp: number; isFinal: boolean }>): void {
+  seedTranscript(entries: ReadonlyArray<{ id: string; source: AudioSource; text: string; timestamp: number; isFinal: boolean; speakerId?: string; speakerName?: string | null; speakerProfileId?: string }>): void {
     this.transcriptEntries = entries
       .filter((e) => e.isFinal && e.text.trim())
       .map((e): TranscriptEntry => ({
         id: e.id,
         source: e.source,
+        speakerId: e.speakerId,
+        speakerProfileId: e.speakerProfileId,
+        speakerName: e.speakerName,
         text: e.text,
         speaker: e.source === 'mic' ? 'you' : 'them',
         timestamp: e.timestamp,
         isFinal: true,
       }))
       .sort((a, b) => a.timestamp - b.timestamp);
+    this.systemSpeakers.clear();
+    this.defaultSpeakerNames.clear();
+    this.voiceCapture = null;
+    this.nextSpeakerNumber = Math.max(0, new Set(entries.map(e => e.speakerId).filter(Boolean)).size, ...entries.map(e => Number(/^Speaker (\d+)$/.exec(e.speakerName || '')?.[1]) || 0)) + 1;
     this.micConnection.currentInterim = '';
     this.systemConnection.currentInterim = '';
   }

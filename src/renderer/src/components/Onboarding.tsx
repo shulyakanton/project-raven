@@ -5,7 +5,7 @@ import { OverlayTour } from './OverlayTour'
 import { detectMacPlatform, shortcutKeycaps } from '../lib/shortcutLabels'
 import { shouldOpenAccessibilitySettingsAfterPrompt } from '../../../shared/macAccessibilityGrant'
 import { ONBOARDING_STEP, onboardingPermissionsReady, parseOnboardingStep } from '../../../shared/onboardingFlow'
-import { PROVIDER_LABELS, parseAIProviderName, type AIProviderName } from '../../../shared/aiSlots'
+import { AI_PROVIDERS, PROVIDER_LABELS, parseAIProviderName, type AIProviderName } from '../../../shared/aiSlots'
 import { DEFAULT_MODELS, MODEL_CATALOG } from '../lib/aiModels'
 
 interface OnboardingProps {
@@ -15,6 +15,8 @@ interface OnboardingProps {
 export function Onboarding({ onComplete }: OnboardingProps) {
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(ONBOARDING_STEP.welcome)
   const [stepHydrated, setStepHydrated] = useState(false)
+  const [keysLoaded, setKeysLoaded] = useState(false)
+  const [keySaveStatus, setKeySaveStatus] = useState<'saving' | 'saved' | 'error'>('saving')
 
   // Fire-and-forget product event the first time this component
   // mounts on a fresh signup. Pairs with the existing
@@ -26,14 +28,12 @@ export function Onboarding({ onComplete }: OnboardingProps) {
   // signal here.
   useEffect(() => {
     void window.raven.trackClientEvent('onboarding_started')
-    // intentionally empty deps - fire once per mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     void (async () => {
       try {
-        const [storedStep, dg, aai, ant, oai, zai, localGpt, provider] = await Promise.all([
+        const [storedStep, dg, aai, ant, oai, zai, localGpt, ollama, opencodeGo, provider] = await Promise.all([
           window.raven.storeGet('onboardingStep'),
           window.raven.storeGet('deepgramApiKey'),
           window.raven.storeGet('assemblyaiApiKey'),
@@ -41,6 +41,8 @@ export function Onboarding({ onComplete }: OnboardingProps) {
           window.raven.storeGet('openaiApiKey'),
           window.raven.storeGet('zaiApiKey'),
           window.raven.storeGet('localGptApiKey'),
+          window.raven.storeGet('ollamaApiKey'),
+          window.raven.storeGet('opencodeGoApiKey'),
           window.raven.storeGet('aiProvider'),
         ])
         setStep(parseOnboardingStep(storedStep) as 1 | 2 | 3 | 4 | 5 | 6)
@@ -49,11 +51,16 @@ export function Onboarding({ onComplete }: OnboardingProps) {
         if (typeof ant === 'string' && ant) setAnthropicKey(ant)
         if (typeof oai === 'string' && oai) setOpenaiKey(oai)
         if (typeof zai === 'string' && zai) setZaiKey(zai)
+        if (typeof opencodeGo === 'string' && opencodeGo) setOpencodeGoKey(opencodeGo)
+        if (typeof ollama === 'string' && ollama) setOllamaKey(ollama)
         if (typeof localGpt === 'string' && localGpt) setLocalGptKey(localGpt)
         const baseUrl = await window.raven.storeGet('gemma4BaseUrl')
         if (typeof baseUrl === 'string') setGemma4BaseUrl(baseUrl)
         const storedProvider = parseAIProviderName(provider)
         if (storedProvider) setAiProvider(storedProvider)
+        setKeysLoaded(true)
+      } catch {
+        setError('Could not load saved keys. Restart Raven before editing them.')
       } finally {
         setStepHydrated(true)
       }
@@ -73,6 +80,8 @@ export function Onboarding({ onComplete }: OnboardingProps) {
   const [anthropicKey, setAnthropicKey] = useState('')
   const [openaiKey, setOpenaiKey] = useState('')
   const [zaiKey, setZaiKey] = useState('')
+  const [opencodeGoKey, setOpencodeGoKey] = useState('')
+  const [ollamaKey, setOllamaKey] = useState('')
   const [localGptKey, setLocalGptKey] = useState('')
   const [gemma4BaseUrl, setGemma4BaseUrl] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -86,7 +95,27 @@ export function Onboarding({ onComplete }: OnboardingProps) {
   const [showAiKey, setShowAiKey] = useState(false)
   const [screenNeedsRestart, setScreenNeedsRestart] = useState(false)
 
-  const aiKey = { anthropic: anthropicKey, openai: openaiKey, zai: zaiKey, 'local-gpt': localGptKey }[aiProvider]
+  useEffect(() => {
+    if (!keysLoaded) return
+    let active = true
+    setKeySaveStatus('saving')
+    // Save drafts through the key-specific IPC so they use the existing encrypted store.
+    void Promise.all([
+      window.raven.apiKeysSave(deepgramKey.trim(), anthropicKey.trim(), openaiKey.trim(), {
+        assemblyaiApiKey: assemblyKey.trim(), zaiApiKey: zaiKey.trim(),
+        opencodeGoApiKey: opencodeGoKey.trim(), ollamaApiKey: ollamaKey.trim(), localGptApiKey: localGptKey.trim(),
+      }),
+      window.raven.storeSet('aiProvider', aiProvider),
+      window.raven.storeSet('gemma4BaseUrl', gemma4BaseUrl.trim()),
+    ]).then((results) => {
+      if (active) setKeySaveStatus(results.every(Boolean) ? 'saved' : 'error')
+    }).catch(() => {
+      if (active) setKeySaveStatus('error')
+    })
+    return () => { active = false }
+  }, [keysLoaded, deepgramKey, anthropicKey, openaiKey, assemblyKey, zaiKey, ollamaKey, opencodeGoKey, localGptKey, aiProvider, gemma4BaseUrl])
+
+  const aiKey = { anthropic: anthropicKey, openai: openaiKey, zai: zaiKey, 'opencode-go': opencodeGoKey, ollama: ollamaKey, 'local-gpt': localGptKey }[aiProvider]
 
   const TOTAL_STEPS = 6
 
@@ -237,8 +266,10 @@ export function Onboarding({ onComplete }: OnboardingProps) {
   }
 
   const persistValidatedKeys = async () => {
-    const extras: { assemblyaiApiKey?: string; zaiApiKey?: string; localGptApiKey?: string } = {}
+    const extras: { assemblyaiApiKey?: string; zaiApiKey?: string; opencodeGoApiKey?: string; ollamaApiKey?: string; localGptApiKey?: string } = {}
     if (assemblyKey.trim()) extras.assemblyaiApiKey = assemblyKey.trim()
+    if (aiProvider === 'opencode-go') extras.opencodeGoApiKey = opencodeGoKey.trim()
+    if (aiProvider === 'ollama') extras.ollamaApiKey = ollamaKey.trim()
     if (aiProvider === 'zai') extras.zaiApiKey = zaiKey.trim()
     if (aiProvider === 'local-gpt') extras.localGptApiKey = localGptKey.trim()
     if (aiProvider === 'local-gpt') await window.raven.storeSet('gemma4BaseUrl', gemma4BaseUrl.trim())
@@ -346,6 +377,9 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                   <p className="text-xs text-gray-500">
                     Stored locally and encrypted. Never leave your machine.
                   </p>
+                  <p className={`text-xs ${keySaveStatus === 'error' ? 'text-red-600' : 'text-gray-400'}`} aria-live="polite">
+                    {keySaveStatus === 'saved' ? 'Keys saved locally' : keySaveStatus === 'error' ? 'Could not save keys locally. Please try again.' : 'Saving keys locally…'}
+                  </p>
                 </div>
 
                 <div className="space-y-4">
@@ -435,58 +469,12 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                   <div className="space-y-2">
                     <label className="text-sm font-medium text-gray-700">AI Provider</label>
                     <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => {
-                          setAiProvider('anthropic')
-                          setError(null)
-                        }}
-                        className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
-                          aiProvider === 'anthropic'
-                            ? 'border-blue-500 bg-blue-50 text-blue-700'
-                            : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                        }`}
-                      >
-                        Anthropic
-                      </button>
-                      <button
-                        onClick={() => {
-                          setAiProvider('openai')
-                          setError(null)
-                        }}
-                        className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
-                          aiProvider === 'openai'
-                            ? 'border-blue-500 bg-blue-50 text-blue-700'
-                            : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                        }`}
-                      >
-                        OpenAI
-                      </button>
-                      <button
-                        onClick={() => {
-                          setAiProvider('zai')
-                          setError(null)
-                        }}
-                        className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
-                          aiProvider === 'zai'
-                            ? 'border-blue-500 bg-blue-50 text-blue-700'
-                            : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                        }`}
-                      >
-                        Z.ai
-                      </button>
-                      <button
-                        onClick={() => {
-                          setAiProvider('local-gpt')
-                          setError(null)
-                        }}
-                        className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
-                          aiProvider === 'local-gpt'
-                            ? 'border-blue-500 bg-blue-50 text-blue-700'
-                            : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                        }`}
-                      >
-                        Gemma 4
-                      </button>
+                      {AI_PROVIDERS.map((provider) => (
+                        <button key={provider} onClick={() => { setAiProvider(provider); setError(null) }}
+                          className={`flex-1 px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${aiProvider === provider ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
+                          {PROVIDER_LABELS[provider]}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -582,7 +570,7 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                         <input value={gemma4BaseUrl} onChange={(e) => setGemma4BaseUrl(e.target.value)} placeholder="https://your-server/v1" className="w-full px-3 py-2.5 bg-white border border-gray-300 rounded-lg text-sm" />
                       </>}
                       <div className="flex items-center justify-between">
-                        <label className="text-sm font-medium text-gray-700">{aiProvider === 'local-gpt' ? 'Gemma 4 Key' : 'Z.ai Key'}</label>
+                        <label className="text-sm font-medium text-gray-700">{PROVIDER_LABELS[aiProvider]} Key</label>
                         {aiProvider === 'zai' && (
                         <a
                           href="#"
@@ -600,9 +588,9 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                       <div className="relative">
                         <input
                           type={showAiKey ? 'text' : 'password'}
-                          value={aiProvider === 'local-gpt' ? localGptKey : zaiKey}
-                          onChange={(e) => { (aiProvider === 'local-gpt' ? setLocalGptKey : setZaiKey)(e.target.value); setAiKeyInvalid(false); setError(null) }}
-                          placeholder={aiProvider === 'local-gpt' ? 'Gemma 4 API key' : 'Z.ai API key'}
+                          value={aiKey}
+                          onChange={(e) => { (aiProvider === 'local-gpt' ? setLocalGptKey : aiProvider === 'opencode-go' ? setOpencodeGoKey : aiProvider === 'ollama' ? setOllamaKey : setZaiKey)(e.target.value); setAiKeyInvalid(false); setError(null) }}
+                          placeholder={`${PROVIDER_LABELS[aiProvider]} API key`}
                           className={`w-full px-3 py-2.5 pr-10 bg-white border rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 transition-colors ${
                             aiKeyInvalid
                               ? 'border-red-300 focus:border-red-500 focus:ring-red-500'
@@ -620,7 +608,7 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                         )}
                       </div>
                       <p className="text-xs text-gray-400">
-                        {aiProvider === 'local-gpt' ? 'Gemma 4 API compatible endpoint.' : 'GLM models. Pay-as-you-go.'}
+                        {aiProvider === 'local-gpt' ? 'Gemma 4 API compatible endpoint.' : aiProvider === 'opencode-go' ? 'GLM-5.3 Flash via OpenCode Go.' : aiProvider === 'ollama' ? 'GLM-5.3 Flash hosted by Ollama Cloud.' : 'GLM models. Pay-as-you-go.'}
                       </p>
                     </div>
                   )}

@@ -1,3 +1,4 @@
+import { chatGptStatus } from './services/ai/chatGptAuth';
 import Store from 'electron-store';
 import { app, safeStorage } from 'electron';
 import { createHash } from 'crypto';
@@ -84,6 +85,9 @@ export interface LocalSettings {
   notesEffort: string;
   openaiApiKey: string;
   zaiApiKey: string;
+  opencodeGoApiKey: string;
+  chatGptEnabled: boolean;
+  ollamaApiKey: string;
   localGptApiKey: string;
   gemma4BaseUrl: string;
 
@@ -93,6 +97,10 @@ export interface LocalSettings {
    * session automatically. No meeting bot; capture stays local either way.
    */
   meetingAutoStart: 'off' | 'prompt' | 'auto';
+  meetingAutoStop: boolean;
+
+  dictationShortcut: string;
+  dictationIndicatorPosition: { x: number; y: number } | null;
 
   // Active mode
   activeModeId: string | null;
@@ -130,10 +138,11 @@ const STORE_DEFAULTS: LocalSettings = {
   stealthEnabled: false,
   theme: 'system',
   openOnLogin: false,
-  transcriptionLanguage: 'en',
+  transcriptionLanguage: 'multi',
   sttProvider: 'auto',
-  outputLanguage: 'en',
+  outputLanguage: 'auto',
   vocabulary: '',
+  chatGptEnabled: true,
   aiProvider: 'anthropic',
   aiModel: 'claude-haiku-4-5',
   aiEffort: 'low',
@@ -142,9 +151,14 @@ const STORE_DEFAULTS: LocalSettings = {
   notesEffort: '',
   openaiApiKey: '',
   zaiApiKey: '',
+  opencodeGoApiKey: '',
+  ollamaApiKey: '',
   localGptApiKey: '',
   gemma4BaseUrl: '',
   meetingAutoStart: 'prompt',
+  meetingAutoStop: true,
+  dictationShortcut: 'Alt+Space',
+  dictationIndicatorPosition: null,
   activeModeId: null,
   displayName: '',
   profilePicturePath: '',
@@ -215,6 +229,7 @@ export function getAllSettings(): LocalSettings {
     sttProvider: store.get('sttProvider'),
     outputLanguage: store.get('outputLanguage'),
     vocabulary: store.get('vocabulary'),
+    chatGptEnabled: store.get('chatGptEnabled'),
     aiProvider: store.get('aiProvider'),
     aiModel: store.get('aiModel'),
     aiEffort: store.get('aiEffort'),
@@ -223,9 +238,14 @@ export function getAllSettings(): LocalSettings {
     notesEffort: store.get('notesEffort'),
     openaiApiKey: '',
     zaiApiKey: '',
+    opencodeGoApiKey: '',
+  ollamaApiKey: '',
     localGptApiKey: '',
     gemma4BaseUrl: store.get('gemma4BaseUrl') || '',
     meetingAutoStart: store.get('meetingAutoStart'),
+    meetingAutoStop: store.get('meetingAutoStop'),
+    dictationShortcut: store.get('dictationShortcut') || 'Alt+Space',
+    dictationIndicatorPosition: store.get('dictationIndicatorPosition'),
     activeModeId: store.get('activeModeId'),
     displayName: store.get('displayName'),
     profilePicturePath: store.get('profilePicturePath'),
@@ -272,6 +292,8 @@ const API_KEY_FIELDS = [
   'anthropicApiKey',
   'openaiApiKey',
   'zaiApiKey',
+  'opencodeGoApiKey',
+  'ollamaApiKey',
   'localGptApiKey',
   'assemblyaiApiKey',
   'recallApiKey',
@@ -308,7 +330,7 @@ export function saveApiKeys(
   deepgramKey: string,
   anthropicKey: string,
   openaiKey?: string,
-  extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; localGptApiKey?: string },
+  extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; opencodeGoApiKey?: string; ollamaApiKey?: string; localGptApiKey?: string },
 ): void {
   store.set('deepgramApiKey', encryptValue(deepgramKey));
   store.set('anthropicApiKey', encryptValue(anthropicKey));
@@ -317,6 +339,12 @@ export function saveApiKeys(
   }
   if (extras?.localGptApiKey !== undefined) {
     store.set('localGptApiKey', encryptValue(extras.localGptApiKey));
+  }
+  if (extras?.opencodeGoApiKey !== undefined) {
+    store.set('opencodeGoApiKey', encryptValue(extras.opencodeGoApiKey));
+  }
+  if (extras?.ollamaApiKey !== undefined) {
+    store.set('ollamaApiKey', encryptValue(extras.ollamaApiKey));
   }
   if (extras?.zaiApiKey !== undefined) {
     store.set('zaiApiKey', encryptValue(extras.zaiApiKey));
@@ -333,7 +361,7 @@ export function saveApiKeys(
 export function hasApiKeys(): boolean {
   const hasStt = !!getApiKey('deepgramApiKey') || !!getApiKey('assemblyaiApiKey');
   const provider = parseAIProviderName(store.get('aiProvider')) ?? 'anthropic';
-  const hasAiKey = !!getApiKey(PROVIDER_API_KEY_FIELD[provider]);
+  const hasAiKey = (store.get('chatGptEnabled') && chatGptStatus().connected) || !!getApiKey(PROVIDER_API_KEY_FIELD[provider]);
   return hasStt && hasAiKey;
 }
 
@@ -342,6 +370,8 @@ export function clearApiKeys(): void {
   store.set('anthropicApiKey', '');
   store.set('openaiApiKey', '');
   store.set('zaiApiKey', '');
+  store.set('opencodeGoApiKey', '');
+  store.set('ollamaApiKey', '');
   store.set('localGptApiKey', '');
   store.set('assemblyaiApiKey', '');
   store.set('recallApiKey', '');

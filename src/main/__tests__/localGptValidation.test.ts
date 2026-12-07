@@ -14,7 +14,7 @@ describe('Gemma 4 key validation', () => {
   })
   it('does not report rejected credentials as valid', async () => {
     create.mockRejectedValue(Object.assign(new Error('unauthorized'), { status: 401 }))
-    expect(await validateKeys('', 'local-gpt' as AIProviderName, 'bad-key')).toMatchObject({ valid: false, aiError: 'Invalid Gemma 4 API key.' })
+    expect(await validateKeys('', 'local-gpt' as AIProviderName, 'bad-key', { gemma4BaseUrl: 'https://example.test/v1' })).toMatchObject({ valid: false, aiError: 'Invalid Gemma 4 API key.' })
   })
   it('reports a secondary Gemma 4 failure while preserving the primary result', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 200 })))

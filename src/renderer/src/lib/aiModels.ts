@@ -44,7 +44,12 @@ export const MODEL_CATALOG: Record<AIProviderName, ModelOption[]> = {
     { id: 'gpt-5.4', label: 'GPT-5.4', effort: OPENAI_GPT5 },
     { id: 'gpt-5.2', label: 'GPT-5.2', effort: OPENAI_GPT5 },
   ],
+  ollama: [{ id: 'glm-5.3-flash', label: 'GLM-5.3 Flash (Ollama Cloud)', effort: null }, { id: 'glm-5.2', label: 'GLM-5.2 (Ollama Cloud)', effort: null }],
   'local-gpt': [{ id: 'detmir-gpt', label: 'Gemma 4', effort: null }],
+  'opencode-go': [
+    { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', effort: ZAI_REASONING },
+    { id: 'glm-5.3', label: 'GLM-5.3', effort: ZAI_REASONING },
+  ],
   zai: [
     { id: 'glm-5.3-flash', label: 'GLM-5.3 Flash', effort: ZAI_REASONING },
     { id: 'glm-5.3-flashx', label: 'GLM-5.3 FlashX', effort: ZAI_REASONING },
@@ -60,7 +65,9 @@ export const MODEL_CATALOG: Record<AIProviderName, ModelOption[]> = {
 export const DEFAULT_MODELS: Record<AIProviderName, string> = {
   anthropic: 'claude-haiku-4-5',
   openai: 'gpt-5.6-luna',
+  'opencode-go': 'glm-5.3-flash',
   zai: 'glm-5.3-flash',
+  ollama: 'glm-5.3-flash',
   'local-gpt': 'detmir-gpt',
 }
 
@@ -81,6 +88,7 @@ export function effortLevelsForModel(provider: AIProviderName, model: string): E
 
 /** Notes dropdown only. Live assist uses MODEL_CATALOG. */
 export function settingsPickerModels(provider: AIProviderName): ModelOption[] {
+  if (provider === 'opencode-go') return MODEL_CATALOG[provider]
   const id = DEFAULT_MODELS[provider]
   return MODEL_CATALOG[provider].filter((m) => m.id === id)
 }
@@ -92,6 +100,7 @@ export function settingsPickerEffortLevels(
 ): EffortLevel[] | null {
   const levels = effortLevelsForModel(provider, model)
   if (!levels) return null
+  if (provider === 'opencode-go') return levels
   const allowed = levels.filter((level) => level === 'none' || level === 'low' || level === 'high')
   return allowed.length > 0 ? allowed : null
 }
@@ -104,6 +113,7 @@ export function resolveEffort(
   const levels = effortLevelsForModel(provider, model)
   if (!levels || levels.length === 0) return null
   if (requested && (levels as string[]).includes(requested)) return requested as EffortLevel
+  if (provider === 'opencode-go') return 'max'
   if (levels.includes('low')) return 'low'
   return levels[0]
 }

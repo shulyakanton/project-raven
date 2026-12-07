@@ -23,6 +23,8 @@ const { mockIpcHandlers, updaterListeners, mockAutoUpdater, mockApp } = vi.hoist
   }
 })
 
+vi.mock('fs', () => ({ existsSync: vi.fn(() => true) }))
+
 vi.mock('electron-updater', () => ({
   autoUpdater: mockAutoUpdater,
 }))
@@ -422,11 +424,14 @@ describe('autoUpdater', () => {
 })
 
 describe('shouldRunElectronUpdater', () => {
+  it('skips local packaged builds without update configuration', () => {
+    expect(shouldRunElectronUpdater({ packaged: true, platform: 'darwin', configured: false })).toBe(false)
+  })
   it('runs on every packaged platform (macOS now notarized) and never in dev', () => {
-    expect(shouldRunElectronUpdater({ packaged: false, platform: 'darwin' })).toBe(false)
-    expect(shouldRunElectronUpdater({ packaged: false, platform: 'win32' })).toBe(false)
-    expect(shouldRunElectronUpdater({ packaged: true, platform: 'darwin' })).toBe(true)
-    expect(shouldRunElectronUpdater({ packaged: true, platform: 'win32' })).toBe(true)
-    expect(shouldRunElectronUpdater({ packaged: true, platform: 'linux' })).toBe(true)
+    expect(shouldRunElectronUpdater({ packaged: false, platform: 'darwin', configured: true })).toBe(false)
+    expect(shouldRunElectronUpdater({ packaged: false, platform: 'win32', configured: true })).toBe(false)
+    expect(shouldRunElectronUpdater({ packaged: true, platform: 'darwin', configured: true })).toBe(true)
+    expect(shouldRunElectronUpdater({ packaged: true, platform: 'win32', configured: true })).toBe(true)
+    expect(shouldRunElectronUpdater({ packaged: true, platform: 'linux', configured: true })).toBe(true)
   })
 })

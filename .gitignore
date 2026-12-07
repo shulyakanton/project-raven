@@ -87,3 +87,9 @@ resources/tray/trayActiveTemplate@2x.png
 
 # Local docs (plans, notes) — kept out of the fork
 docs/
+
+# Downloaded speaker model; see resources/voice/README.md
+resources/voice/*.onnx
+
+# Locally bundled GStreamer binaries (build output)
+build/gstreamer-bundle/

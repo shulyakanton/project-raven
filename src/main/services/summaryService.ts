@@ -5,6 +5,7 @@
 
 import { databaseService } from './database'
 import { getNotesProvider } from './ai/providerFactory'
+import { summaryModelLabel } from '../../shared/aiSlots'
 import { modelLabel } from './ai/types'
 import { createLogger } from '../logger'
 import { SUMMARY_MAX_TOKENS, SUMMARY_TRANSCRIPT_SLICE, SUMMARY_MIN_TRANSCRIPT_LENGTH } from '../constants'
@@ -77,6 +78,7 @@ export async function generateSessionSummary(
   transcript: string,
   modeId: string | null,
   images: Array<{ base64: string; mediaType: string }> = [],
+  selection?: string,
 ): Promise<SummaryResult> {
   if (!transcript || transcript.trim().length < SUMMARY_MIN_TRANSCRIPT_LENGTH) {
     return { title: PLACEHOLDER_SESSION_TITLE, summary: '' }
@@ -101,7 +103,7 @@ export async function generateSessionSummary(
   })
 
   try {
-    const provider = await getNotesProvider()
+    const provider = await getNotesProvider(selection)
 
     // maxTokens is a product hint; the provider uses the model max so
     // thinking-capable notes models can still emit a title and summary.
@@ -118,7 +120,9 @@ export async function generateSessionSummary(
     if (!parsed.summary.trim()) {
       log.warn('Notes model reply had no usable summary:', text.slice(0, 240))
     }
-    return provider.model ? { ...parsed, model: modelLabel(provider.name, provider.model) } : parsed
+    if (!provider.model) return parsed
+    const label = modelLabel(provider.name, provider.model)
+    return { ...parsed, model: selection ? summaryModelLabel(selection.startsWith('chatgpt:') ? 'chatgpt' : provider.name, label) : label }
   } catch (error) {
     log.error('Failed to generate summary:', error)
     throw error

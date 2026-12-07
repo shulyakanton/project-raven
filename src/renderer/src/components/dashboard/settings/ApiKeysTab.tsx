@@ -22,6 +22,14 @@ export function ApiKeysTab() {
   const [anthropicStatus, setAnthropicStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle')
   const [openaiStatus, setOpenaiStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle')
   const [zaiKey, setZaiKey] = useState('')
+  const [ollamaKey, setOllamaKey] = useState('')
+  const [opencodeGoKey, setOpencodeGoKey] = useState('')
+  const [originalOllamaKey, setOriginalOllamaKey] = useState('')
+  const [originalOpencodeGoKey, setOriginalOpencodeGoKey] = useState('')
+  const [showOllama, setShowOllama] = useState(false)
+  const [showOpencodeGo, setShowOpencodeGo] = useState(false)
+  const [opencodeGoStatus, setOpencodeGoStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle')
+  const [ollamaStatus, setOllamaStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle')
   const [localGptKey, setLocalGptKey] = useState('')
   const [originalZaiKey, setOriginalZaiKey] = useState('')
   const [originalLocalGptKey, setOriginalLocalGptKey] = useState('')
@@ -56,6 +64,10 @@ export function ApiKeysTab() {
           setOriginalOpenaiKey(oaiKey)
           setOpenaiStatus('valid')
         }
+        const ollama = (await window.raven.storeGet('ollamaApiKey')) as string
+        const opencodeGo = (await window.raven.storeGet('opencodeGoApiKey')) as string
+        if (ollama) { setOllamaKey(ollama); setOriginalOllamaKey(ollama); setOllamaStatus('valid') }
+        if (opencodeGo) { setOpencodeGoKey(opencodeGo); setOriginalOpencodeGoKey(opencodeGo); setOpencodeGoStatus('valid') }
         const zKey = (await window.raven.storeGet('zaiApiKey')) as string
         if (zKey) {
           setZaiKey(zKey)
@@ -83,6 +95,8 @@ export function ApiKeysTab() {
     deepgramKey.trim() !== originalDeepgramKey
     || anthropicKey.trim() !== originalAnthropicKey
     || openaiKey.trim() !== originalOpenaiKey
+    || ollamaKey.trim() !== originalOllamaKey
+    || opencodeGoKey.trim() !== originalOpencodeGoKey
     || zaiKey.trim() !== originalZaiKey
     || localGptKey.trim() !== originalLocalGptKey
     || gemma4BaseUrl.trim() !== originalGemma4BaseUrl
@@ -95,15 +109,17 @@ export function ApiKeysTab() {
       return false
     }
 
-    const plan = planLlmKeyValidation({ anthropic: anthropicKey, openai: openaiKey, zai: zaiKey, 'local-gpt': localGptKey })
+    const plan = planLlmKeyValidation({ anthropic: anthropicKey, openai: openaiKey, zai: zaiKey, 'opencode-go': opencodeGoKey, ollama: ollamaKey, 'local-gpt': localGptKey })
     if (!plan) {
-      setSaveMessage({ type: 'error', text: 'Add an Anthropic, OpenAI, Z.ai or Gemma 4 key' })
+      setSaveMessage({ type: 'error', text: 'Add an Anthropic, OpenAI, Z.ai, Ollama Cloud or Gemma 4 key' })
       return false
     }
 
-    const setStatusFor = { anthropic: setAnthropicStatus, openai: setOpenaiStatus, zai: setZaiStatus, 'local-gpt': setLocalGptStatus }
+    const setStatusFor = { anthropic: setAnthropicStatus, openai: setOpenaiStatus, zai: setZaiStatus, 'opencode-go': setOpencodeGoStatus, ollama: setOllamaStatus, 'local-gpt': setLocalGptStatus }
     const checked: Array<keyof typeof setStatusFor> = [plan.primary]
     if (plan.extras?.openaiKey) checked.push('openai')
+    if (plan.extras?.ollamaKey) checked.push('ollama')
+    if (plan.extras?.opencodeGoKey) checked.push('opencode-go')
     if (plan.extras?.zaiKey) checked.push('zai')
     if (plan.extras?.localGptKey) checked.push('local-gpt')
 
@@ -125,6 +141,8 @@ export function ApiKeysTab() {
         if (deepgramKey.trim()) setDeepgramStatus(result.deepgramError ? 'invalid' : 'valid')
         setStatusFor[plan.primary](result.aiError ? 'invalid' : 'valid')
         if (plan.extras?.openaiKey) setOpenaiStatus(result.openaiError ? 'invalid' : 'valid')
+        if (plan.extras?.ollamaKey) setOllamaStatus(result.ollamaError ? 'invalid' : 'valid')
+        if (plan.extras?.opencodeGoKey) setOpencodeGoStatus(result.opencodeGoError ? 'invalid' : 'valid')
         if (plan.extras?.zaiKey) setZaiStatus(result.zaiError ? 'invalid' : 'valid')
         if (plan.extras?.localGptKey) setLocalGptStatus(result.localGptError ? 'invalid' : 'valid')
         setSaveMessage({ type: 'error', text: result.error || 'Invalid API keys' })
@@ -150,6 +168,8 @@ export function ApiKeysTab() {
       if (deepgramKey.trim()) setDeepgramStatus('invalid')
       if (anthropicKey.trim()) setAnthropicStatus('invalid')
       if (openaiKey.trim()) setOpenaiStatus('invalid')
+      if (ollamaKey.trim()) setOllamaStatus('invalid')
+      if (opencodeGoKey.trim()) setOpencodeGoStatus('invalid')
       if (zaiKey.trim()) setZaiStatus('invalid')
       if (localGptKey.trim()) setLocalGptStatus('invalid')
       setSaveMessage({ type: 'error', text: 'Failed to validate connection' })
@@ -167,6 +187,8 @@ export function ApiKeysTab() {
         await window.raven.apiKeysSave(deepgramKey.trim(), anthropicKey.trim(), openaiKey.trim(), {
           assemblyaiApiKey: assemblyKey.trim(),
           zaiApiKey: zaiKey.trim(),
+          ollamaApiKey: ollamaKey.trim(),
+          opencodeGoApiKey: opencodeGoKey.trim(),
           localGptApiKey: localGptKey.trim(),
         })
         await window.raven.storeSet('gemma4BaseUrl', gemma4BaseUrl.trim())
@@ -175,6 +197,8 @@ export function ApiKeysTab() {
         setOriginalAnthropicKey(anthropicKey.trim())
         setOriginalOpenaiKey(openaiKey.trim())
         setOriginalZaiKey(zaiKey.trim())
+        setOriginalOllamaKey(ollamaKey.trim())
+        setOriginalOpencodeGoKey(opencodeGoKey.trim())
         setOriginalLocalGptKey(localGptKey.trim())
         setOriginalGemma4BaseUrl(gemma4BaseUrl.trim())
         setOriginalAssemblyKey(assemblyKey.trim())
@@ -501,6 +525,122 @@ export function ApiKeysTab() {
           </div>
         </div>
         <p className="text-xs text-gray-400">GLM models. Choose where to use it under Models.</p>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <label className="block text-sm font-medium text-gray-700">
+            OpenCode Go API Key <span className="text-gray-400 font-normal">(optional)</span>
+          </label>
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault()
+              window.raven.openExternal('https://opencode.ai/console')
+            }}
+            className="text-xs text-blue-600 hover:text-blue-700"
+          >
+            Get API Key &rarr;
+          </a>
+        </div>
+        <div className="relative">
+          <input
+            type={showOpencodeGo ? 'text' : 'password'}
+            value={opencodeGoKey}
+            onChange={(e) => {
+              setOpencodeGoKey(e.target.value)
+              setOpencodeGoStatus('idle')
+              setSaveMessage(null)
+            }}
+            placeholder="OpenCode Go API key"
+            className={`w-full px-3 py-2 pr-20 border rounded-lg text-sm transition-colors ${
+              opencodeGoStatus === 'invalid'
+                ? 'border-red-300 focus:border-red-500 focus:ring-red-500'
+                : opencodeGoStatus === 'valid'
+                ? 'border-green-300 focus:border-green-500 focus:ring-green-500'
+                : 'border-gray-300 focus:border-blue-500 focus:ring-blue-500'
+            } focus:outline-none focus:ring-1`}
+          />
+          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-2">
+            {getStatusIcon(opencodeGoStatus)}
+            <button
+              type="button"
+              aria-label={showOpencodeGo ? "Hide OpenCode Go API key" : "Show OpenCode Go API key"}
+              onClick={() => setShowOpencodeGo(!showOpencodeGo)}
+              className="text-gray-400 hover:text-gray-600"
+            >
+              {showOpencodeGo ? (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-gray-400">GLM-5.3 Flash. Choose where to use it under Models.</p>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <label className="block text-sm font-medium text-gray-700">
+            Ollama Cloud API Key <span className="text-gray-400 font-normal">(optional)</span>
+          </label>
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault()
+              window.raven.openExternal('https://ollama.com/settings/keys')
+            }}
+            className="text-xs text-blue-600 hover:text-blue-700"
+          >
+            Get API Key &rarr;
+          </a>
+        </div>
+        <div className="relative">
+          <input
+            type={showOllama ? 'text' : 'password'}
+            value={ollamaKey}
+            onChange={(e) => {
+              setOllamaKey(e.target.value)
+              setOllamaStatus('idle')
+              setSaveMessage(null)
+            }}
+            placeholder="Ollama Cloud API key"
+            className={`w-full px-3 py-2 pr-20 border rounded-lg text-sm transition-colors ${
+              ollamaStatus === 'invalid'
+                ? 'border-red-300 focus:border-red-500 focus:ring-red-500'
+                : ollamaStatus === 'valid'
+                ? 'border-green-300 focus:border-green-500 focus:ring-green-500'
+                : 'border-gray-300 focus:border-blue-500 focus:ring-blue-500'
+            } focus:outline-none focus:ring-1`}
+          />
+          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-2">
+            {getStatusIcon(ollamaStatus)}
+            <button
+              type="button"
+              aria-label={showOllama ? "Hide Ollama Cloud API key" : "Show Ollama Cloud API key"}
+              onClick={() => setShowOllama(!showOllama)}
+              className="text-gray-400 hover:text-gray-600"
+            >
+              {showOllama ? (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-gray-400">GLM-5.2. Choose where to use it under Models.</p>
       </div>
 
       <div className="space-y-2">

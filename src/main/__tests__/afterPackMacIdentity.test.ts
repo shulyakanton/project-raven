@@ -24,6 +24,7 @@ interface AfterPackCJS {
     },
   ) => void
   _shouldAdhocSignMacApp: (env?: NodeJS.ProcessEnv) => boolean
+  _signLocalMacApp: (appPath: string, cert: string, deps: { readFileSync: () => Buffer; signAsync: ReturnType<typeof vi.fn> }) => Promise<void>
   _BUNDLE_ID: string
 }
 
@@ -86,4 +87,24 @@ describe('scripts/afterPack-mac-identity.cjs', () => {
       expect(hook._shouldAdhocSignMacApp({})).toBe(false)
     })
   })
+})
+
+it('signs all local app components with a stable certificate fingerprint and hardened runtime', async () => {
+  const signAsync = vi.fn().mockResolvedValue(undefined)
+  const deps = { readFileSync: () => Buffer.from('persistent certificate'), signAsync }
+  await hook._signLocalMacApp('/tmp/Raven-1.app', '/tmp/public.cer', deps)
+  await hook._signLocalMacApp('/tmp/Raven-2.app', '/tmp/public.cer', deps)
+  expect(signAsync.mock.calls[0][0].identity).toMatch(/^[A-F0-9]{40}$/)
+  expect(signAsync.mock.calls[1][0].identity).toBe(signAsync.mock.calls[0][0].identity)
+  expect(signAsync.mock.calls[0][0]).toMatchObject({ identityValidation: false, preAutoEntitlements: false })
+  const ignore = signAsync.mock.calls[0][0].ignore
+  expect(ignore('/app/node_modules/runtime/win32/x64/runtime.node')).toBe(true)
+  expect(ignore('/app/node_modules/runtime/linux/arm64/runtime.node')).toBe(true)
+  expect(ignore('/app/node_modules/runtime/darwin/arm64/runtime.node')).toBe(false)
+  expect(signAsync.mock.calls[0][0].optionsForFile()).toMatchObject({ hardenedRuntime: true, timestamp: 'none' })
+})
+it('fails the build if the configured signing key is unavailable, instead of changing identity', async () => {
+  await expect(hook._signLocalMacApp('/tmp/Raven.app', '/tmp/public.cer', {
+    readFileSync: () => Buffer.from('certificate'), signAsync: vi.fn().mockRejectedValue(new Error('Key unavailable')),
+  })).rejects.toThrow('Key unavailable')
 })

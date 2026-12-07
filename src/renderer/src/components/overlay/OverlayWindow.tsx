@@ -1260,7 +1260,7 @@ export function OverlayWindow() {
                   })
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  if (e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault()
                     void handleAssist()
                     return
@@ -1304,6 +1304,7 @@ export function OverlayWindow() {
           </div>
           <div className="pb-1.5 flex items-center gap-1 text-[11px] text-white/40 whitespace-nowrap overflow-hidden">
             <KeyCap>{assistModKey}</KeyCap>
+            <KeyCap>⇧</KeyCap>
             <KeyCap>↵</KeyCap>
             <span className="mr-1.5">Assist</span>
             <span className="w-[3px] h-[3px] rounded-full bg-white/20 shrink-0 mr-1.5" />

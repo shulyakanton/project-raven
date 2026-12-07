@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest'
-import { detectMeetingFromWindows } from '../../shared/meetingDetection'
+import { detectMeetingFromWindows, isMeetingLandingWindow } from '../../shared/meetingDetection'
 
 describe('detectMeetingFromWindows', () => {
+  it('recognizes explicit post-call pages even when the title still contains the room code', () => {
+    const ended = 'You left the meeting - Meet - abc-defg-hij'
+    expect(detectMeetingFromWindows([ended, 'Zoom Meeting has ended'])).toBeNull()
+    expect(isMeetingLandingWindow(ended, 'meet')).toBe(true)
+    expect(isMeetingLandingWindow('Вы покинули встречу', 'meet')).toBe(true)
+    expect(isMeetingLandingWindow('Zoom Meeting has ended', 'zoom')).toBe(true)
+  })
+
   it('detects an active Zoom meeting window but not the main Zoom app', () => {
     expect(detectMeetingFromWindows(['Zoom Meeting'])?.platform).toBe('zoom')
     expect(detectMeetingFromWindows(['Zoom Webinar'])?.platform).toBe('zoom')

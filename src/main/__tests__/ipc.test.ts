@@ -1,5 +1,12 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
+vi.mock('../services/ai/chatGptAuth', () => ({
+  chatGptStatus: vi.fn(),
+  connectChatGpt: vi.fn(),
+  disconnectChatGpt: vi.fn(async () => ({ revoked: true })),
+  selectChatGptModel: vi.fn(),
+}))
+
 // ---------------------------------------------------------------------------
 // Hoisted mocks - store functions
 // ---------------------------------------------------------------------------
@@ -376,7 +383,7 @@ describe('IPC Handlers (registerIpcHandlers)', () => {
 
   describe('store:reset-all', () => {
     it('delegates to resetAll, tears down Recall, and returns true', async () => {
-      const result = handlers['store:reset-all']()
+      const result = await handlers['store:reset-all']()
 
       expect(mockResetAll).toHaveBeenCalled()
       expect(result).toBe(true)

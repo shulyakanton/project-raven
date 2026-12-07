@@ -22,7 +22,7 @@ const log = createLogger('SessionIndex')
 function formatTranscript(transcript: TranscriptEntry[], displayName: string): string {
   return transcript
     .filter((entry) => entry.isFinal !== false && entry.text?.trim())
-    .map((entry) => `${entry.source === 'mic' ? displayName : 'Them'}: ${entry.text}`)
+    .map((entry) => `${entry.source === 'mic' ? displayName : (entry.speakerName || 'Them')}: ${entry.text}`)
     .join('\n')
 }
 

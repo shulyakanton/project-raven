@@ -1,26 +1,14 @@
-/**
- * Meeting auto-start detector.
- *
- * Polls the list of open window titles and, when a Zoom/Meet/Teams/Webex
- * meeting window appears, either prompts the user to start a Raven session
- * ('prompt') or starts one automatically ('auto'). No meeting bot is involved;
- * capture stays local. Fully gated behind the `meetingAutoStart` setting
- * (default 'prompt') and disabled while a session is already active.
- *
- * The decision logic (evaluateDetection) is a pure function so it can be unit
- * tested without Electron; poll() wraps it with the real side effects.
- */
-
 import { desktopCapturer } from 'electron'
+import { meetingWindowState } from './systemAudioNative'
 import { getSetting } from './store'
 import { sessionManager } from './services/sessionManager'
 import { getOverlayWindow, showOverlayWindow } from './windowManager'
-import { detectMeetingFromWindows, type MeetingPlatform } from '../shared/meetingDetection'
+import { detectMeetingFromWindows, classifyMeetingWindow, isMeetingLandingWindow, type MeetingPlatform } from '../shared/meetingDetection'
 import { createLogger } from './logger'
 
 const log = createLogger('MeetingDetector')
 
-const POLL_INTERVAL_MS = 10_000
+const POLL_INTERVAL_MS = 5_000
 
 export interface DetectionState {
   mode: string
@@ -71,29 +59,88 @@ export function evaluateDetection(state: DetectionState): DetectionDecision {
 let timer: NodeJS.Timeout | null = null
 let lastNotifiedPlatform: MeetingPlatform | null = null
 
-async function poll(): Promise<void> {
+type ActiveSession = NonNullable<ReturnType<typeof sessionManager.getActiveSession>>
+type EndRecording = () => Promise<void>
+interface TrackedCall {
+  session: ActiveSession
+  windowId: string
+  platform: MeetingPlatform
+  owner: number
+  observedCallAudio: boolean
+  misses: number
+}
+
+let tracked: TrackedCall | null = null
+let polling = false
+
+async function checkMeetingEnd(session: ActiveSession, sources: Electron.DesktopCapturerSource[]): Promise<boolean> {
+  if (!tracked) {
+    for (const source of sources) {
+      const platform = classifyMeetingWindow(source.name)
+      if (platform) {
+        tracked = { session, windowId: source.id, platform, owner: 0, observedCallAudio: false, misses: 0 }
+        lastNotifiedPlatform = platform
+        break
+      }
+    }
+  }
+  const call = tracked
+  if (!call) return false
+  const window = sources.find(s => s.id === call.windowId)
+  if (window && classifyMeetingWindow(window.name) === call.platform) {
+    call.misses = 0
+    if (process.platform === 'darwin' && !call.observedCallAudio) {
+      const probe = await meetingWindowState(call.windowId, call.owner)
+      call.owner = probe.owner
+      call.observedCallAudio = probe.state === 'input' || (call.platform === 'zoom' && probe.state === 'output')
+    }
+    return false
+  }
+  let ended = !!window && isMeetingLandingWindow(window.name, call.platform)
+  if (!ended) {
+    const { state } = await meetingWindowState(call.windowId, call.owner)
+    ended = state === 'closed' || (call.observedCallAudio && state === 'idle')
+  }
+  call.misses = ended ? call.misses + 1 : 0
+  return call.misses >= 2
+}
+
+async function poll(endRecording: EndRecording): Promise<void> {
+  if (polling) return
+  polling = true
+  const detector = timer
   try {
-    const mode = getSetting('meetingAutoStart') as string
-    // Cheap early-out so an 'off' user does no window enumeration at all.
-    if (mode !== 'prompt' && mode !== 'auto') return
-    if (sessionManager.hasActiveSession()) return
+    const mode = getSetting('meetingAutoStart')
+    const session = sessionManager.getActiveSession()
+    const autoStop = getSetting('meetingAutoStop') === true
+    if (tracked && (tracked.session !== session || !autoStop)) tracked = null
+    if (session && !autoStop) return
+    if (!session && mode !== 'prompt' && mode !== 'auto') {
+      lastNotifiedPlatform = null
+      return
+    }
 
     const sources = await desktopCapturer.getSources({
       types: ['window'],
       thumbnailSize: { width: 0, height: 0 },
       fetchWindowIcons: false,
     })
+    if (detector !== timer || session !== sessionManager.getActiveSession()) return
 
-    const windowTitles = sources.map((s) => s.name)
-    // Debug-only aid for tuning platform matchers against real window titles
-    // (e.g. Teams 1:1 call windows, which vary by client version). Never logged
-    // at info level — titles can contain sensitive document/meeting names.
-    const candidates = windowTitles.filter((n) => /teams|zoom|meet|webex/i.test(n || ''))
-    if (candidates.length) log.debug('Meeting detect candidates:', candidates)
-
+    if (session) {
+      if (!getSetting('meetingAutoStop')) { tracked = null; return }
+      if (!await checkMeetingEnd(session, sources)) return
+      if (detector !== timer || session !== sessionManager.getActiveSession() || !getSetting('meetingAutoStop')) return
+      await endRecording()
+      tracked = null
+      lastNotifiedPlatform = null
+      return
+    }
+    if (mode !== getSetting('meetingAutoStart')) return
+    const windowTitles = sources.map(s => s.name)
     const decision = evaluateDetection({
       mode,
-      hasActiveSession: sessionManager.hasActiveSession(),
+      hasActiveSession: false,
       windowTitles,
       lastNotifiedPlatform,
     })
@@ -115,14 +162,17 @@ async function poll(): Promise<void> {
     // Never let a detection failure take down the app. On macOS without
     // Screen Recording permission, getSources yields no usable titles — we
     // simply detect nothing.
+    if (tracked) tracked.misses = 0
     log.debug('Meeting detection poll failed (non-fatal):', err)
+  } finally {
+    polling = false
   }
 }
 
-export function startMeetingDetector(): void {
+export function startMeetingDetector(endRecording: EndRecording): void {
   if (timer) return
   timer = setInterval(() => {
-    void poll()
+    void poll(endRecording)
   }, POLL_INTERVAL_MS)
   log.info('Meeting detector started')
 }
@@ -133,4 +183,5 @@ export function stopMeetingDetector(): void {
     timer = null
   }
   lastNotifiedPlatform = null
+  tracked = null
 }

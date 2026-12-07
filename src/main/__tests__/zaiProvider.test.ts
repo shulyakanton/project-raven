@@ -146,3 +146,20 @@ describe('ZaiProvider', () => {
     expect(cb.onError).toHaveBeenCalledWith('Invalid Z.ai API key. Check settings.')
   })
 })
+
+import { OpenCodeGoProvider, OPENCODE_GO_BASE_URL } from '../services/ai/openCodeGoProvider'
+
+it('routes Go completions and streaming to OpenCode with max reasoning and stable session headers', async () => {
+  const provider = new OpenCodeGoProvider('go-test-key', 'glm-5.3-flash', 'max')
+  mockCreate.mockResolvedValueOnce({ choices: [{ message: { content: 'Готово' } }] })
+  expect(await provider.generateShort({ prompt: 'Summarize' })).toBe('Готово')
+  expect(mockCtor).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: 'go-test-key', baseURL: OPENCODE_GO_BASE_URL, defaultHeaders: { 'User-Agent': 'Raven/2.5.0', 'x-opencode-session': expect.any(String) } }))
+  expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'glm-5.3-flash', reasoning_effort: 'max', max_tokens: expect.any(Number), thinking: { type: 'enabled' } }))
+  const session = mockCtor.mock.lastCall?.[0].defaultHeaders['x-opencode-session']
+  mockCreate.mockResolvedValueOnce(emptyStream())
+  const cb = callbacks()
+  await provider.streamResponse({ system: 'Assist', messages: [{ role: 'user', content: 'Help' }] }, cb)
+  expect(mockCreate).toHaveBeenLastCalledWith(expect.objectContaining({ stream: true, reasoning_effort: 'max' }))
+  expect(mockCtor.mock.lastCall?.[0].defaultHeaders['x-opencode-session']).toBe(session)
+  expect(cb.onDone).toHaveBeenCalledOnce()
+})

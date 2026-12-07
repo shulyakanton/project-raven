@@ -46,6 +46,13 @@ describe('AssemblyAITranscriptionService.seedTranscript (resumed session)', () =
     )
   })
 
+  it('preserves diarized names and does not merge new unidentified speech into a named speaker', () => {
+    service.seedTranscript([{ id: 'old', source: 'system', text: 'Earlier.', timestamp: Date.now(), isFinal: true, speakerId: 'voice-a', speakerName: 'Maria' }])
+    ;(service as any).handleFinalTranscript('Someone new.', 'system')
+    expect(service.getTranscriptEntries()).toHaveLength(2)
+    expect(service.getFullTranscript()).toBe('Maria: Earlier.\nThem: Someone new.')
+  })
+
   it('new live finals append after the seeded sitting instead of merging into it', () => {
     service.seedTranscript([
       { id: 'a', source: 'mic', text: 'Yesterday I said this.', timestamp: 1000, isFinal: true },

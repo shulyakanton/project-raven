@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
+import type { SummaryModelOptions } from '../../../../shared/aiSlots'
 import { useAskConversation, type AskFn, type AskConversationState } from '../../lib/useAskConversation'
 import ravenLogo from '../../../../../logo/raven.svg'
 import { createLogger } from '../../lib/logger'
@@ -25,6 +26,7 @@ interface TranscriptEntry {
   text: string
   timestamp: number
   isFinal: boolean
+  speakerId?: string
   speakerName?: string | null
 }
 
@@ -86,6 +88,16 @@ export function SessionDetail({ session, onBack, onUpdateTitle, isRecording = fa
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [notesStatus, setNotesStatus] = useState<'idle' | 'generating' | 'failed'>('idle')
   const [notesError, setNotesError] = useState<string | null>(null)
+  const [summaryModels, setSummaryModels] = useState<SummaryModelOptions | null>(null)
+  const [selectedModel, setSelectedModel] = useState('')
+  useEffect(() => {
+    let active = true
+    setSelectedModel('')
+    void window.raven.sessions.summaryModels().then(result => {
+      if (active && !('__ipcError' in result)) setSummaryModels(result)
+    }).catch(err => log.error('Could not load summary models:', err))
+    return () => { active = false }
+  }, [session.id])
   const currentSessionIdRef = useRef(session.id)
   currentSessionIdRef.current = session.id
   const titleRef = useRef<HTMLDivElement>(null)
@@ -270,8 +282,9 @@ export function SessionDetail({ session, onBack, onUpdateTitle, isRecording = fa
     setNotesStatus('generating')
     setNotesError(null)
     try {
-      const ok = await window.raven.sessions.regenerateSummary(requestId)
+      const ok = await window.raven.sessions.regenerateSummary(requestId, selectedModel || undefined)
       if (currentSessionIdRef.current !== requestId) return
+      if (typeof ok === 'object') throw new Error(ok.error)
       if (ok === true) {
         setNotesStatus('idle')
       } else {
@@ -572,6 +585,17 @@ export function SessionDetail({ session, onBack, onUpdateTitle, isRecording = fa
                       generating={notesStatus === 'generating'}
                       failed={notesStatus === 'failed'}
                       error={notesError}
+                      modelPicker={
+                        <label className="inline-flex max-w-full flex-col gap-1 text-left text-xs font-medium text-gray-600">
+                          Summary model
+                          <select value={selectedModel} onChange={e => setSelectedModel(e.target.value)}
+                            disabled={notesStatus === 'generating'}
+                            className="max-w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800">
+                            <option value="">{summaryModels ? 'Default · ' + summaryModels.defaultLabel : 'Settings default'}</option>
+                            {summaryModels?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                          </select>
+                        </label>
+                      }
                       onGenerate={() => void generateNotes()}
                     />
                   )}
@@ -582,6 +606,7 @@ export function SessionDetail({ session, onBack, onUpdateTitle, isRecording = fa
                       transcript={session.transcript}
                       displayName={displayName}
                       segments={parseSessionSegments(session.segmentsJson)}
+                      canRenameSpeakers={!isRecording}
                     />
                   )}
                   {activeTab === 'usage' && (
@@ -650,6 +675,7 @@ function SummaryTab({
   generating,
   failed,
   error,
+  modelPicker,
   onGenerate,
 }: {
   summary: string | null
@@ -661,6 +687,7 @@ function SummaryTab({
   generating: boolean
   failed: boolean
   error: string | null
+  modelPicker: ReactNode
   onGenerate: () => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -708,6 +735,7 @@ function SummaryTab({
         <p className="text-sm text-gray-500 mb-4">
           {error || 'The transcript is saved. Usage and transcript tabs are available while this is fixed.'}
         </p>
+        <div className="mb-4">{modelPicker}</div>
         <button
           onClick={onGenerate}
           className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors"
@@ -730,6 +758,7 @@ function SummaryTab({
         <p className="text-sm text-gray-500 mb-6 max-w-sm mx-auto">
           Generate a structured summary and action items from your meeting transcript.
         </p>
+        <div className="mb-4">{modelPicker}</div>
         <button
           onClick={onGenerate}
           className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white text-sm font-semibold rounded-lg transition-colors"
@@ -835,7 +864,8 @@ function SummaryTab({
       ))}
       </div>
       {hasTranscript && (
-        <div className="pt-2 flex items-center justify-end gap-3">
+        <div className="pt-2 flex flex-wrap items-end justify-end gap-3">
+          {modelPicker}
           {failed && error && <p className="text-red-500 text-xs">{error}</p>}
           <button
             onClick={onGenerate}
@@ -1379,13 +1409,19 @@ function TranscriptTab({
   transcript,
   displayName,
   segments = [],
+  canRenameSpeakers,
 }: {
   sessionId: string
   startedAt: number
   transcript: TranscriptEntry[]
   displayName: string
   segments?: SessionSegment[]
+  canRenameSpeakers: boolean
 }) {
+  const [editingSpeaker, setEditingSpeaker] = useState<{ id: string; name: string } | null>(null)
+  const [speakerError, setSpeakerError] = useState('')
+  const [speakerMessage, setSpeakerMessage] = useState('')
+  const [savingSpeaker, setSavingSpeaker] = useState(false)
   const { shots, remove } = useSessionScreenshots(sessionId)
   const [openUrl, setOpenUrl] = useState<string | null>(null)
 
@@ -1420,6 +1456,26 @@ function TranscriptTab({
 
   return (
     <div className="space-y-4">
+      {transcript.some(e => e.speakerId) && <p className="text-sm text-gray-500">{canRenameSpeakers ? 'Click a speaker name to rename their turns and remember their voice for future meetings. Regenerate notes afterwards to apply the name.' : 'Stop recording to rename speakers.'}</p>}
+      {speakerMessage && <p role="status" className="text-sm text-gray-600">{speakerMessage}</p>}
+      {speakerError && <p role="alert" className="text-sm text-red-600">{speakerError}</p>}
+      {editingSpeaker && <form className="flex gap-2 items-center" onSubmit={async event => {
+        event.preventDefault()
+        if (savingSpeaker) return
+        setSavingSpeaker(true); setSpeakerError(''); setSpeakerMessage('')
+        try {
+          const result = await window.raven.sessions.renameSpeaker(sessionId, editingSpeaker.id, editingSpeaker.name)
+          if (!result?.success) throw new Error(result?.error || 'Could not save the speaker name.')
+          setSpeakerMessage(result.message || 'Name saved.'); setEditingSpeaker(null)
+        } catch (error) { setSpeakerError(error instanceof Error ? error.message : 'Could not save the speaker name.') }
+        finally { setSavingSpeaker(false) }
+      }}>
+        <input autoFocus aria-label="Speaker name" maxLength={100} required value={editingSpeaker.name} disabled={savingSpeaker}
+          onChange={event => setEditingSpeaker({ ...editingSpeaker, name: event.target.value })}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+        <button type="submit" disabled={savingSpeaker} className="rounded-lg bg-blue-600 text-white px-3 py-2 text-sm">Save</button>
+        <button type="button" disabled={savingSpeaker} onClick={() => setEditingSpeaker(null)} className="px-3 py-2 text-sm">Cancel</button>
+      </form>}
       {placed.leading.map((s) => tile(s.id))}
       {utterances.map((utterance, index) => (
         <div key={index}>
@@ -1436,7 +1492,8 @@ function TranscriptTab({
             <span className={`text-sm font-medium ${
               utterance.isUser ? 'text-blue-600' : 'text-gray-500'
             }`}>
-              {utterance.speaker}
+              {utterance.speakerId && canRenameSpeakers ? <button type="button" className="hover:text-blue-600 hover:underline" aria-label={`Rename ${utterance.speaker}`}
+                onClick={() => { setEditingSpeaker({ id: utterance.speakerId!, name: utterance.speaker }); setSpeakerError('') }}>{utterance.speaker}</button> : utterance.speaker}
             </span>
             {utterance.timestamp && (
               <span className="text-sm text-gray-400">{utterance.timestamp}</span>
@@ -1506,6 +1563,7 @@ function renderBoldText(text: string): ReactNode {
 }
 
 interface Utterance {
+  speakerId?: string
   speaker: string
   isUser: boolean
   timestamp?: string
@@ -1519,6 +1577,7 @@ function parseTranscript(transcript: TranscriptEntry[], userName: string): Utter
     .filter((entry) => entry.text && entry.text.trim())
     .map((entry) => ({
       speaker: entry.source === 'mic' ? userName : (entry.speakerName || 'Them'),
+      speakerId: entry.speakerId,
       isUser: entry.source === 'mic',
       timestamp: formatTimestamp(entry.timestamp),
       at: entry.timestamp,

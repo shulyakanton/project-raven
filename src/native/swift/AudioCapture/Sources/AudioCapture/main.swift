@@ -3,6 +3,8 @@ import ScreenCaptureKit
 import CoreMedia
 import AudioToolbox
 import CoreAudio
+import AppKit
+import ApplicationServices
 
 // MARK: - Audio Chunk Types
 enum AudioSource: String {
@@ -504,8 +506,9 @@ struct AudioCaptureApp {
         
         fputs("[AudioCapture] Starting dual capture (AUHAL mic + ScreenCaptureKit system)\n", stderr)
         
+        let micOnly = CommandLine.arguments.contains("--mic-only")
         // System audio capture - "Them" stream
-        systemCapture = SystemAudioCapture { data in
+        if !micOnly { systemCapture = SystemAudioCapture { data in
             systemChunkCount += 1
             if systemChunkCount <= 5 || systemChunkCount % 100 == 0 {
                 fputs("[SystemAudio] Chunk #\(systemChunkCount), bytes: \(data.count)\n", stderr)
@@ -513,6 +516,8 @@ struct AudioCaptureApp {
             writeChunk(source: .system, data: data)
         }
         
+        }
+
         // Mic capture - "You" stream (AUHAL, non-disruptive)
         micCapture = MicCapture()
         
@@ -523,7 +528,8 @@ struct AudioCaptureApp {
                 if micChunkCount <= 5 || micChunkCount % 100 == 0 {
                     fputs("[Mic] Chunk #\(micChunkCount), bytes: \(data.count)\n", stderr)
                 }
-                writeChunk(source: .mic, data: data)
+                if micOnly { FileHandle.standardOutput.write(data) }
+                else { writeChunk(source: .mic, data: data) }
             }
             
             fputs("[AudioCapture] Both captures running\n", stderr)
@@ -564,6 +570,46 @@ private func runAudioCapture() {
         await AudioCaptureApp.main()
     }
     RunLoop.main.run()
+}
+
+if let index = CommandLine.arguments.firstIndex(of: "--meeting-window") {
+    guard CommandLine.arguments.count > index + 1, let id = CGWindowID(CommandLine.arguments[index + 1]) else { exit(2) }
+    let owner = CommandLine.arguments.count > index + 2 ? Int32(CommandLine.arguments[index + 2]) ?? 0 : 0
+    print(meetingWindowState(id, previousOwner: owner))
+    exit(0)
+}
+if CommandLine.arguments.contains("--frontmost") {
+    print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+    exit(0)
+}
+if let pasteIndex = CommandLine.arguments.firstIndex(of: "--paste") {
+    guard AXIsProcessTrusted() else {
+        fputs("Accessibility permission is required for pasting.\n", stderr); exit(2)
+    }
+    guard CommandLine.arguments.count > pasteIndex + 1,
+          let expectedPid = Int32(CommandLine.arguments[pasteIndex + 1]),
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == expectedPid else {
+        fputs("The focused application changed.\n", stderr); exit(3)
+    }
+    guard let text = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8), !text.isEmpty else { exit(4) }
+    let board = NSPasteboard.general
+    let originals = (board.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+        let copy = NSPasteboardItem()
+        for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+        return copy
+    }
+    board.clearContents(); board.setString(text, forType: .string)
+    let changeCount = board.changeCount
+    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true),
+          let up = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: false) else { exit(5) }
+    down.flags = .maskCommand; up.flags = .maskCommand
+    down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
+    usleep(300_000)
+    if board.changeCount == changeCount {
+        board.clearContents()
+        if !originals.isEmpty { board.writeObjects(originals) }
+    }
+    exit(0)
 }
 
 if #available(macOS 14.0, *) {

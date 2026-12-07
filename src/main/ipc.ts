@@ -1,3 +1,4 @@
+import { chatGptStatus, connectChatGpt, disconnectChatGpt, selectChatGptModel } from './services/ai/chatGptAuth'
 import { app, ipcMain, shell, screen, BrowserWindow } from 'electron'
 import {
   getAllSettings,
@@ -71,6 +72,11 @@ export function registerIpcHandlers(): void {
 
   let overlayActiveMinHeight = OVERLAY_COMPACT_MIN_HEIGHT
 
+  safeHandle('chatgpt:status', chatGptStatus)
+  safeHandle('chatgpt:connect', connectChatGpt)
+  safeHandle('chatgpt:disconnect', () => disconnectChatGpt())
+  safeHandle('chatgpt:model', selectChatGptModel)
+
   safeHandle('store:get-all', () => {
     return getAllSettings()
   })
@@ -81,8 +87,8 @@ export function registerIpcHandlers(): void {
   })
 
   const PROTECTED_STORE_KEYS: readonly string[] = [
-    'mode', 'auth_tokens', 'auth_user',
-    'deepgramApiKey', 'anthropicApiKey', 'openaiApiKey', 'zaiApiKey', 'localGptApiKey',
+    'dictationShortcut', 'mode', 'auth_tokens', 'auth_user',
+    'deepgramApiKey', 'anthropicApiKey', 'openaiApiKey', 'zaiApiKey', 'opencodeGoApiKey', 'ollamaApiKey', 'localGptApiKey',
     'assemblyaiApiKey', 'recallApiKey', 'apiKeysConfigured',
   ]
 
@@ -120,7 +126,7 @@ export function registerIpcHandlers(): void {
       deepgramKey: string,
       anthropicKey: string,
       openaiKey?: string,
-      extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; localGptApiKey?: string },
+      extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; opencodeGoApiKey?: string; ollamaApiKey?: string; localGptApiKey?: string },
     ) => {
       assertString(deepgramKey, 'deepgramKey', 500)
       assertString(anthropicKey, 'anthropicKey', 500)
@@ -128,6 +134,8 @@ export function registerIpcHandlers(): void {
       if (extras?.assemblyaiApiKey !== undefined) assertString(extras.assemblyaiApiKey, 'assemblyaiApiKey', 500)
       if (extras?.recallApiKey !== undefined) assertString(extras.recallApiKey, 'recallApiKey', 500)
       if (extras?.localGptApiKey !== undefined) assertString(extras.localGptApiKey, 'localGptApiKey', 500)
+      if (extras?.opencodeGoApiKey !== undefined) assertString(extras.opencodeGoApiKey, 'opencodeGoApiKey', 500)
+      if (extras?.ollamaApiKey !== undefined) assertString(extras.ollamaApiKey, 'ollamaApiKey', 500)
       if (extras?.zaiApiKey !== undefined) assertString(extras.zaiApiKey, 'zaiApiKey', 500)
       saveApiKeys(deepgramKey, anthropicKey, openaiKey, extras)
       void import('./services/vendorFeatures').then(({ reinitRecallFromStore }) =>
@@ -157,7 +165,8 @@ export function registerIpcHandlers(): void {
     return isProMode()
   })
 
-  safeHandle('store:reset-all', () => {
+  safeHandle('store:reset-all', async () => {
+    await disconnectChatGpt(true)
     resetAll()
     void import('./services/vendorFeatures').then(({ reinitRecallFromStore }) =>
       reinitRecallFromStore(),
@@ -184,9 +193,13 @@ export function registerIpcHandlers(): void {
       if (extras?.openaiKey !== undefined) assertString(extras.openaiKey, 'openaiKey', 500)
       if (extras?.localGptKey !== undefined) assertString(extras.localGptKey, 'localGptKey', 500)
       if (extras?.gemma4BaseUrl !== undefined) assertString(extras.gemma4BaseUrl, 'gemma4BaseUrl', 2000)
+      if (extras?.opencodeGoKey !== undefined) assertString(extras.opencodeGoKey, 'opencodeGoKey', 500)
+      if (extras?.ollamaKey !== undefined) assertString(extras.ollamaKey, 'ollamaKey', 500)
       if (extras?.zaiKey !== undefined) assertString(extras.zaiKey, 'zaiKey', 500)
       const secondary: ValidateKeysExtras = {}
       if (extras?.openaiKey) secondary.openaiKey = extras.openaiKey
+      if (extras?.opencodeGoKey) secondary.opencodeGoKey = extras.opencodeGoKey
+      if (extras?.ollamaKey) secondary.ollamaKey = extras.ollamaKey
       if (extras?.zaiKey) secondary.zaiKey = extras.zaiKey
       if (extras?.localGptKey) secondary.localGptKey = extras.localGptKey
       if (extras?.gemma4BaseUrl !== undefined) secondary.gemma4BaseUrl = extras.gemma4BaseUrl

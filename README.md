@@ -142,7 +142,8 @@ Installed copies check GitHub Releases for updates (`latest.yml` on Windows, `la
 - **Sessions** — Saved locally in SQLite (transcript, overlay chat, auto title/summary). Dashboard can generate insights with your LLM key. **Resume** a saved session to keep recording into it later (a multi-day interview stays one session, and Assist remembers the earlier sitting). **Incognito** skips SQLite persistence for that session.
 - **Ask your meetings** — A per-session **Ask** tab answers from that call's transcript; **Ask across all meetings** searches your whole history with on-device retrieval (`Xenova/multilingual-e5-small`) and cites the source sessions. Answers stream token-by-token; conversations are saved (one per session, plus multi-chat for the global view).
 - **Post-call recap** — Structured **action items** (task, owner, deadline), a one-click **follow-up email** draft, **talk ratio** (You vs. Them, word-based), and **export** to Markdown or PDF. All generated with your own key; nothing goes to a Raven server.
-- **Meeting auto-start** — Optionally detect a Zoom, Google Meet, Microsoft Teams (including 1:1 calls), or Webex meeting and prompt — or auto-start — a recording. No bot joins; detection just reads open window titles locally. Off / prompt / auto in Settings.
+- **Meeting detection** - Raven can prompt or start recording when it recognizes a Zoom, Google Meet, Teams, or Webex call. In Settings → General, **Stop recording when the meeting ends** also applies to manually started recordings. Raven checks the call window every five seconds and stops after two confirmed end signals. A browser tab change can hide an ongoing call. On macOS 14.2+, Raven can also check whether the calling app has released its audio devices. If the end is ambiguous, use Stop.
+- **Summary model per request** - Open the meeting's Summary tab to select a connected provider and model for Generate Summary, Try again, or Regenerate summary. The Settings default remains available for each meeting.
 - **In-app updates** — Windows and (from 2.4.1) macOS update in place: **Update now** downloads, **Restart & update** installs. Your keys and history are untouched.
 - **Local settings** — API keys and preferences in encrypted `electron-store` (`raven-config.json`).
 - **Tray** — Packaged builds load icons from `resources/tray`. On Windows 11 a new icon may start in the `^` overflow.
@@ -234,7 +235,7 @@ There is no global “Raven remembers you across meetings” store.
    - **Windows:** Rust/NAPI `raven-windows-audio` — WASAPI loopback + capture. Uses the default devices.
 3. System PCM is the AEC **reference**. Mic PCM goes through GStreamer `webrtcechoprobe` / `webrtcdsp`. `ResidualEchoGate` then compares raw mic to recent system audio and drops leftover speaker echo so it does not land in **You**.
 4. Two STT connections run in parallel (mic → You, system → Them). Engine pick is Settings `sttProvider` (`auto` / `assemblyai` / `deepgram`) plus language: AssemblyAI Universal-3 Pro for the six languages above when that key exists; Deepgram `nova-3` otherwise (including auto-detect / `multi`). AssemblyAI failures can fall back to Deepgram.
-5. The overlay shows the live transcript. Assist (`Cmd/Ctrl + Enter`) builds a prompt from the mode brief, retrieved RAG chunks (if the mode has docs), session memory, recent chat, transcript tail, and an optional screenshot, then streams from your LLM.
+5. The overlay shows the live transcript. Assist (`Cmd/Ctrl + Shift + Enter`) builds a prompt from the mode brief, retrieved RAG chunks (if the mode has docs), session memory, recent chat, transcript tail, and an optional screenshot, then streams from your LLM.
 6. On stop, a non-incognito session is saved. A cheap/fast model writes a title and summary. Insights are generated later from the dashboard, still with your key.
 
 ## Project Structure
@@ -704,7 +705,7 @@ These match `registerGlobalHotkeys` in `src/main/index.ts`. On Windows use `Ctrl
 | Action | Shortcut |
 |--------|----------|
 | Toggle overlay | `Cmd + \` |
-| AI Assist | `Cmd + Enter` |
+| AI Assist | `Cmd + Shift + Enter` |
 | Start/Stop recording | `Cmd + Shift + Space` |
 | Clear conversation | `Cmd + Shift + Backspace` |
 | Move overlay | `Cmd + Arrow Keys` |
@@ -762,3 +763,9 @@ Issues and pull requests are welcome. This project is in active development. See
 ## License
 
 [MIT](LICENSE)
+
+### Local macOS updates
+
+Run `npm run build:mac:local` for local application updates. The `afterPack` hook reuses the certificate at `~/Library/Application Support/project-raven/signing/raven-local.cer` and its private key in the login Keychain. Keep the same certificate, bundle identifier, and `/Applications/Raven.app` installation path across versions. The certificate file is public; the private key must remain in Keychain and must not be committed.
+
+A local signing certificate preserves the designated requirement across builds. On the first transition from an ad-hoc build, grant the app permissions again and choose Always Allow for Raven's existing Safe Storage item when macOS asks. Later builds must not reset TCC permissions or replace the certificate. Developer ID signing and notarization are required for public distribution. Explicit `CSC_LINK` / `CSC_NAME` continue to use the Apple release signing path.

@@ -185,8 +185,8 @@ describe('DatabaseService', () => {
 
       // The migrate() method calls exec() for the migrations table creation
       expect(mockExec).toHaveBeenCalled()
-      // transaction() should be called once per unapplied migration (23 total)
-      expect(mockTransactionFn).toHaveBeenCalledTimes(23)
+      // transaction() should be called once per unapplied migration (24 total)
+      expect(mockTransactionFn).toHaveBeenCalledTimes(24)
     })
 
     it('skips migrations already applied', () => {
@@ -214,6 +214,7 @@ describe('DatabaseService', () => {
         { name: '021_add_session_summary_model' },
         { name: '022_add_mode_title_from_mode' },
         { name: '023_add_session_screenshots' },
+        { name: '024_add_local_voice_memory' },
       ])
 
       databaseService.initialize()
@@ -229,8 +230,8 @@ describe('DatabaseService', () => {
 
       databaseService.initialize()
 
-      // 21 unapplied migrations remain (003 through 023)
-      expect(mockTransactionFn).toHaveBeenCalledTimes(21)
+      // 22 unapplied migrations remain (003 through 024)
+      expect(mockTransactionFn).toHaveBeenCalledTimes(22)
     })
 
     it('is idempotent - second call is a no-op', () => {
@@ -1778,6 +1779,7 @@ describe('DatabaseService', () => {
         { name: '010_add_mode_tombstones' },
         { name: '011_add_session_tombstones' },
         { name: '023_add_session_screenshots' },
+        { name: '024_add_local_voice_memory' },
       ])
       databaseService.initialize()
       resetMocks()

@@ -141,3 +141,8 @@ export function destroyTray(): void {
     tray = null
   }
 }
+
+export function updateTrayDictationState(status: 'idle' | 'listening' | 'processing'): void {
+  tray?.setTitle(status === 'listening' ? '🎙' : status === 'processing' ? '…' : '')
+  tray?.setToolTip(status === 'idle' ? (isRecordingState ? 'Raven (Recording)' : 'Raven') : `Raven dictation: ${status}`)
+}

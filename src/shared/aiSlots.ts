@@ -9,32 +9,48 @@
  * Unset notes* still defaults to the cheap models (Haiku / Luna).
  */
 
-export type AIProviderName = 'anthropic' | 'openai' | 'zai' | 'local-gpt'
+export type AIProviderName = 'anthropic' | 'openai' | 'zai' | 'ollama' | 'local-gpt' | 'opencode-go'
+
+export interface SummaryModelOptions {
+  defaultLabel: string
+  models: Array<{ id: string; label: string }>
+}
 
 /** Display and fallback order. Anthropic first: it is the app default. */
-export const AI_PROVIDERS: readonly AIProviderName[] = ['anthropic', 'openai', 'zai', 'local-gpt']
+export const AI_PROVIDERS: readonly AIProviderName[] = ['anthropic', 'openai', 'zai', 'ollama', 'local-gpt', 'opencode-go']
 
 export const PROVIDER_LABELS: Record<AIProviderName, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
+  'opencode-go': 'OpenCode Go',
   zai: 'Z.ai',
+  ollama: 'Ollama Cloud',
   'local-gpt': 'Gemma 4',
 }
 
-export type AIProviderKeyField = 'anthropicApiKey' | 'openaiApiKey' | 'zaiApiKey' | 'localGptApiKey'
+export function summaryModelLabel(provider: AIProviderName | 'chatgpt', label: string): string {
+  const name = provider === 'chatgpt' ? 'ChatGPT' : PROVIDER_LABELS[provider]
+  return label.includes(name) ? label : name + ' · ' + label
+}
+
+export type AIProviderKeyField = 'anthropicApiKey' | 'openaiApiKey' | 'zaiApiKey' | 'ollamaApiKey' | 'localGptApiKey' | 'opencodeGoApiKey'
 
 /** Store field holding each vendor's key. Never fall back to another vendor's key. */
 export const PROVIDER_API_KEY_FIELD: Record<AIProviderName, AIProviderKeyField> = {
   anthropic: 'anthropicApiKey',
   openai: 'openaiApiKey',
+  'opencode-go': 'opencodeGoApiKey',
   zai: 'zaiApiKey',
+  ollama: 'ollamaApiKey',
   'local-gpt': 'localGptApiKey',
 }
 
 export const NOTES_FAST_MODELS: Record<AIProviderName, string> = {
   anthropic: 'claude-haiku-4-5',
   openai: 'gpt-5.6-luna',
+  'opencode-go': 'glm-5.3-flash',
   zai: 'glm-5.3-flash',
+  ollama: 'glm-5.3-flash',
   'local-gpt': 'detmir-gpt',
 }
 
@@ -42,7 +58,9 @@ export const NOTES_FAST_MODELS: Record<AIProviderName, string> = {
 export const MEMORY_MODELS: Record<AIProviderName, string> = {
   anthropic: 'claude-sonnet-5',
   openai: 'gpt-5.6-terra',
+  'opencode-go': 'glm-5.3-flash',
   zai: 'glm-5.1',
+  ollama: 'glm-5.3-flash',
   'local-gpt': 'detmir-gpt',
 }
 
@@ -77,10 +95,11 @@ export function resolveSettingsPickerModel(
   requested: unknown,
 ): string {
   const id = typeof requested === 'string' ? requested.trim() : ''
+  if (provider === 'opencode-go' && (id === 'glm-5.3-flash' || id === 'glm-5.3')) return id
   return id === NOTES_FAST_MODELS[provider] ? id : NOTES_FAST_MODELS[provider]
 }
 
-export type NotesEffort = 'none' | 'low' | 'high'
+export type NotesEffort = 'none' | 'low' | 'high' | 'max'
 
 /**
  * Notes effort when none is stored. GLM-5.3 Flash skips reasoning at low and
@@ -89,7 +108,9 @@ export type NotesEffort = 'none' | 'low' | 'high'
 export const NOTES_DEFAULT_EFFORT: Record<AIProviderName, NotesEffort> = {
   anthropic: 'low',
   openai: 'low',
+  'opencode-go': 'max',
   zai: 'high',
+  ollama: 'none',
   'local-gpt': 'low',
 }
 
@@ -98,6 +119,7 @@ export function resolveSettingsPickerEffort(
   requested: unknown,
   provider: AIProviderName = 'anthropic',
 ): NotesEffort {
+  if (provider === 'opencode-go' && requested === 'max') return 'max'
   return requested === 'none' || requested === 'low' || requested === 'high'
     ? requested
     : NOTES_DEFAULT_EFFORT[provider]

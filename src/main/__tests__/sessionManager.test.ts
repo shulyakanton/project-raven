@@ -11,6 +11,8 @@ const mockDatabaseService = vi.hoisted(() => ({
   getAllSessionSummaries: vi.fn(() => []),
 }));
 
+vi.mock('../services/voiceMemory', () => ({ voiceMemory: { analyze: vi.fn().mockResolvedValue(null), remember: vi.fn().mockReturnValue({ remembered: false, message: 'Name saved.' }) } }))
+
 vi.mock('electron', () => ({
   BrowserWindow: vi.fn(),
 }));
@@ -31,6 +33,8 @@ vi.mock('../services/database', () => ({
 vi.mock('../claudeService', () => ({
   generateSessionTitle: vi.fn().mockRejectedValue(new Error('no key')),
 }));
+
+vi.mock('../services/sessionIndexService', () => ({ indexSession: vi.fn().mockResolvedValue(undefined) }));
 
 vi.mock('../services/summaryService', () => ({
   generateSessionSummary: vi.fn().mockResolvedValue({ title: 'Test Title', summary: 'Test Summary' }),
@@ -71,6 +75,7 @@ vi.mock('../services/screenshotStore', () => ({
 }));
 
 import { sessionManager } from '../services/sessionManager';
+import { indexSession } from '../services/sessionIndexService';
 import { generateSessionSummary } from '../services/summaryService';
 import { analyzeSession } from '../services/insightsService';
 import { generateSessionTitle } from '../claudeService';
@@ -98,6 +103,7 @@ function notesSession(overrides: { title?: string; text?: string } = {}) {
 
 describe('SessionManager', () => {
   beforeEach(() => {
+    vi.mocked(indexSession).mockResolvedValue(undefined);
     // Re-apply electron-store mock implementation before each test
     // (mockReset clears it between tests)
     MockStore.mockImplementation(function (this: Record<string, unknown>) {
@@ -122,6 +128,33 @@ describe('SessionManager', () => {
       sessionManager.endSession();
     }
   });
+
+  describe('renameSpeaker', () => {
+    const transcript = [
+      { id: 'a', source: 'system' as const, speakerId: 'voice-a', speakerName: 'Speaker 1', text: 'Hello.', timestamp: 1, isFinal: true },
+      { id: 'b', source: 'system' as const, speakerId: 'voice-b', speakerName: 'Speaker 2', text: 'Hi.', timestamp: 2, isFinal: true },
+      { id: 'c', source: 'system' as const, speakerId: 'voice-a', speakerName: 'Speaker 1', text: 'Again.', timestamp: 3, isFinal: true },
+    ]
+    it('persists the name for all turns of one voice without changing other speakers', () => {
+      mockDatabaseService.getSession.mockReturnValue({ id: 'saved', transcript })
+      sessionManager.renameSpeaker('saved', 'voice-a', ' Maria ')
+      expect(mockDatabaseService.updateSession).toHaveBeenCalledWith('saved', { transcript: [
+        { ...transcript[0], speakerName: 'Maria' }, transcript[1], { ...transcript[2], speakerName: 'Maria' },
+      ] })
+    })
+    it.each(['', '  ', 'a'.repeat(101), 'Name\nSecond line'])('rejects an invalid speaker name', name => {
+      expect(() => sessionManager.renameSpeaker('saved', 'voice-a', name)).toThrow('speaker name')
+      expect(mockDatabaseService.updateSession).not.toHaveBeenCalled()
+    })
+    it('rejects unknown speakers', () => {
+      mockDatabaseService.getSession.mockReturnValue({ id: 'saved', transcript })
+      expect(() => sessionManager.renameSpeaker('saved', 'missing', 'Maria')).toThrow('Speaker not found')
+    })
+    it('does not modify a recording session', () => {
+      const active = sessionManager.startSession()
+      expect(() => sessionManager.renameSpeaker(active.id, 'voice-a', 'Maria')).toThrow('Stop recording')
+    })
+  })
 
   describe('startSession', () => {
     it('creates a new session with correct defaults', () => {

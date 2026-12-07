@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createLogger } from '../../lib/logger'
 import { Header } from './Header'
+import { FileAudio, LoaderCircle } from 'lucide-react'
 
 const log = createLogger('Dashboard')
 import { SessionList } from './SessionList'
@@ -62,6 +63,8 @@ export function Dashboard({ initialUserProfile }: DashboardProps = {}) {
   const [searchQuery, setSearchQuery] = useState('')
   const [activeSearchQuery, setActiveSearchQuery] = useState<string | null>(null)
   const [askOpen, setAskOpen] = useState(false)
+  const [importingRecording, setImportingRecording] = useState(false)
+  const [importError, setImportError] = useState('')
 
   useEffect(() => {
     async function loadState() {
@@ -211,6 +214,21 @@ export function Dashboard({ initialUserProfile }: DashboardProps = {}) {
     }
   }
 
+  const handleImportRecording = async () => {
+    setImportingRecording(true)
+    setImportError('')
+    try {
+      const result = await window.raven.sessions.importRecording()
+      if (!result) return
+      if ('__ipcError' in result) throw new Error(result.error)
+      await handleSessionSelect(result)
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : 'Could not import the recording.')
+    } finally {
+      setImportingRecording(false)
+    }
+  }
+
   const handleBackToList = () => {
     setSelectedSession(null)
   }
@@ -296,7 +314,20 @@ export function Dashboard({ initialUserProfile }: DashboardProps = {}) {
           {/* Outside SessionList: its reloads unmount the list, which
               would close an open picker menu. */}
           <div className="max-w-[900px] mx-auto w-full px-6 shrink-0 relative z-20">
-            <ActiveModePicker />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ActiveModePicker />
+              <button
+                type="button"
+                disabled={importingRecording}
+                onClick={() => void handleImportRecording()}
+                title="The file is sent to your configured speech-to-text provider"
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+              >
+                {importingRecording ? <LoaderCircle size={16} className="animate-spin" /> : <FileAudio size={16} />}
+                {importingRecording ? 'Importing recording…' : 'Import recording'}
+              </button>
+            </div>
+            {importError && <p role="alert" className="mt-2 text-sm text-red-700">{importError}</p>}
           </div>
           <SessionList
             onSessionSelect={handleSessionSelect}

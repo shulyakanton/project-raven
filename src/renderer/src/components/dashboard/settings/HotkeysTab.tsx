@@ -1,6 +1,14 @@
+import { useState, useEffect } from 'react'
 import { detectMacPlatform, modifierLabel, shortcutKeycaps } from '../../../lib/shortcutLabels'
 
 export function HotkeysTab() {
+  const [dictationShortcut, setDictationShortcut] = useState('Alt+Space')
+  const [capturing, setCapturing] = useState(false)
+  const [shortcutError, setShortcutError] = useState('')
+  useEffect(() => {
+    void window.raven.dictation.getState().then(state => setDictationShortcut(state.shortcut)).catch(() => setShortcutError('Could not load dictation settings.'))
+    return () => { void window.raven.dictation.resumeShortcut() }
+  }, [])
   const isMac = detectMacPlatform()
   const cmdKey = modifierLabel(isMac)
 
@@ -24,7 +32,7 @@ export function HotkeysTab() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
             </svg>
           ),
-          keys: [cmdKey, '↵'],
+          keys: shortcutKeycaps('assist', isMac),
         },
         {
           action: 'Start or stop recording',
@@ -46,70 +54,6 @@ export function HotkeysTab() {
         },
       ],
     },
-    {
-      title: 'Window',
-      shortcuts: [
-        {
-          action: 'Move the window position up',
-          icon: (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
-            </svg>
-          ),
-          keys: [cmdKey, '↑'],
-        },
-        {
-          action: 'Move the window position down',
-          icon: (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
-            </svg>
-          ),
-          keys: [cmdKey, '↓'],
-        },
-        {
-          action: 'Move the window position left',
-          icon: (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
-            </svg>
-          ),
-          keys: [cmdKey, '←'],
-        },
-        {
-          action: 'Move the window position right',
-          icon: (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
-            </svg>
-          ),
-          keys: [cmdKey, '→'],
-        },
-      ],
-    },
-    {
-      title: 'Scroll',
-      shortcuts: [
-        {
-          action: 'Scroll the response window up',
-          icon: (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 4.5h14.25M3 9h9.75M3 13.5h5.25m5.25-.75L17.25 9m0 0L21 12.75M17.25 9v12" />
-            </svg>
-          ),
-          keys: [cmdKey, '⇧', '↑'],
-        },
-        {
-          action: 'Scroll the response window down',
-          icon: (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 4.5h14.25M3 9h9.75M3 13.5h9.75m4.5-4.5v12m0 0l-3.75-3.75M17.25 21L21 17.25" />
-            </svg>
-          ),
-          keys: [cmdKey, '⇧', '↓'],
-        },
-      ],
-    },
   ]
 
   return (
@@ -120,6 +64,34 @@ export function HotkeysTab() {
           Raven works with these easy to remember commands.
         </p>
       </div>
+
+      {isMac && <div className="rounded-xl border border-gray-200 p-4 space-y-3">
+        <h4 className="font-medium text-gray-900">Dictation in any app</h4>
+        <p className="text-sm text-gray-500">Press once to dictate, again to insert the text. Uses your microphone and Deepgram. A floating indicator shows recording, transcription and completion without taking focus. Up to five minutes per take.</p>
+        <label className="block text-sm text-gray-700">Dictation shortcut</label>
+        {capturing ? <input autoFocus readOnly aria-label="Record dictation shortcut" placeholder="Press a shortcut…"
+          className="w-full rounded-lg border border-blue-500 px-3 py-2 text-sm"
+          onBlur={() => { setCapturing(false); void window.raven.dictation.resumeShortcut() }}
+          onKeyDown={async event => {
+            event.preventDefault(); event.stopPropagation()
+            if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.metaKey) { setCapturing(false); void window.raven.dictation.resumeShortcut(); return }
+            if (['Alt', 'Shift', 'Control', 'Meta'].includes(event.key)) return
+            const key = event.code === 'Space' ? 'Space' : event.code.startsWith('Key') ? event.code.slice(3) : event.code.startsWith('Digit') ? event.code.slice(5) : event.code.replace('Arrow', '')
+            const modifiers = [event.metaKey && 'Command', event.ctrlKey && 'Control', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(Boolean)
+            if (!modifiers.length) { setShortcutError('Include Command, Control, Option or Shift.'); return }
+            try {
+              const value = [...modifiers, key].join('+')
+              const result = await window.raven.dictation.setShortcut(value)
+              if (!result.success) setShortcutError(result.error || 'Shortcut unavailable.')
+              else { setDictationShortcut(value); setShortcutError('') }
+            } catch { setShortcutError('Could not save shortcut. Try again.') }
+            setCapturing(false); void window.raven.dictation.resumeShortcut()
+          }} /> : <button className="rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50" aria-label="Change dictation shortcut"
+          onClick={async () => { await window.raven.dictation.suspendShortcut(); setCapturing(true); setShortcutError('') }}>
+          {dictationShortcut.replace(/Alt/g, 'Option').replace(/\+/g, ' + ')} · Change
+        </button>}
+        {shortcutError && <p role="alert" className="text-sm text-red-600">{shortcutError}</p>}
+      </div>}
 
       {hotkeyGroups.map((group, groupIndex) => (
         <div key={groupIndex} className="space-y-2">

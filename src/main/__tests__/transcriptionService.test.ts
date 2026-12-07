@@ -1,5 +1,7 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
+vi.mock('../services/voiceMemory', () => ({ voiceMemory: { analyze: vi.fn().mockResolvedValue(null), remember: vi.fn().mockReturnValue({ remembered: false, message: 'Name saved.' }) } }))
+
 vi.mock('electron', () => ({
   BrowserWindow: vi.fn(),
 }))
@@ -7,6 +9,8 @@ vi.mock('electron', () => ({
 vi.mock('../services/sessionManager', () => ({
   sessionManager: {
     addTranscriptEntry: vi.fn(),
+    getActiveSession: vi.fn(() => ({ id: 'voice-test' })),
+    isIncognitoSession: vi.fn(() => false),
   },
 }))
 
@@ -40,6 +44,8 @@ vi.mock('ws', () => ({
 
 import { TranscriptionService } from '../transcriptionService'
 import { sessionManager } from '../services/sessionManager'
+import { voiceMemory } from '../services/voiceMemory'
+import { VoiceCapture } from '../services/voiceCapture'
 
 describe('TranscriptionService', () => {
   let service: TranscriptionService
@@ -56,6 +62,82 @@ describe('TranscriptionService', () => {
     mockWsInstance.send.mockClear()
     mockWsInstance.close.mockClear()
     service = new TranscriptionService()
+  })
+
+  describe('speaker diarization', () => {
+    const result = (words: Array<{ word: string; speaker?: number }>) => ({
+      is_final: true, channel: { alternatives: [{ transcript: words.map(w => w.word).join(' '), words }] },
+    })
+    it('splits speakers within a result, persists their identities, and keeps the mic as You', () => {
+      (service as any).handleTranscriptResult(result([{ word: 'Hello.', speaker: 0 }, { word: 'Hi!', speaker: 1 }, { word: 'Welcome.', speaker: 0 }]), 'system')
+      const entries = service.getTranscriptEntries()
+      expect(entries.map(e => e.text)).toEqual(['Hello.', 'Hi!', 'Welcome.'])
+      expect(entries.map(e => e.speakerName)).toEqual(['Speaker 1', 'Speaker 2', 'Speaker 1'])
+      expect(entries[0].speakerId).toBe(entries[2].speakerId)
+      expect(entries[0].speakerId).not.toBe(entries[1].speakerId)
+      expect(sessionManager.addTranscriptEntry).toHaveBeenCalledWith(expect.objectContaining({ speakerId: entries[0].speakerId, speakerName: 'Speaker 1' }))
+      expect(service.getFullTranscript()).toContain('Speaker 2: Hi!')
+      ;(service as any).handleTranscriptResult(result([{ word: 'My voice.', speaker: 3 }]), 'mic')
+      expect(service.getTranscriptEntries().at(-1)).toMatchObject({ speaker: 'you', text: 'My voice.' })
+      expect(service.getTranscriptEntries().at(-1)?.speakerId).toBeUndefined()
+    })
+    it('does not merge different speakers and preserves identity on resume', () => {
+      service.seedTranscript([{ id: 'old', source: 'system', text: 'Earlier.', timestamp: Date.now(), isFinal: true, speakerId: 'old-speaker', speakerName: 'Maria' }])
+      ;(service as any).handleTranscriptResult(result([{ word: 'New.', speaker: 0 }]), 'system')
+      expect(service.getTranscriptEntries()).toHaveLength(2)
+      expect(service.getTranscriptEntries()[0]).toMatchObject({ speakerName: 'Maria', speakerId: 'old-speaker' })
+      expect(service.getTranscriptEntries()[1].speakerName).toBe('Speaker 2')
+      expect(service.getFullTranscript()).toContain('Maria: Earlier.')
+    })
+    it('requests live diarization only for system audio and starts a new identity after reconnect', async () => {
+      const WebSocket = (await import('ws')).default
+      vi.mocked(WebSocket).mockImplementation(function () { return mockWsInstance as any })
+      ;(service as any).handleTranscriptResult(result([{ word: 'Earlier.', speaker: 0 }]), 'system')
+      const oldId = service.getTranscriptEntries()[0].speakerId
+      for (const source of ['mic', 'system'] as const) {
+        mockWsInstance.onopen = null
+        const pending = (service as any).startConnection(source)
+        await vi.waitFor(() => expect(mockWsInstance.onopen).toBeTypeOf('function'))
+        const url = new URL(String(vi.mocked(WebSocket).mock.calls.at(-1)![0]))
+        expect(url.searchParams.get('diarize_model')).toBe(source === 'system' ? 'v1' : null)
+        expect(url.searchParams.has('diarize')).toBe(false)
+        mockWsInstance.onopen!()
+        await pending
+        ;(service as any)[source === 'mic' ? 'micConnection' : 'systemConnection'].isConnected = false
+      }
+      (service as any).handleTranscriptResult(result([{ word: 'Reconnected.', speaker: 0 }]), 'system')
+      expect(service.getTranscriptEntries().at(-1)?.speakerId).not.toBe(oldId)
+      await service.stop()
+    })
+    it('keeps the full transcript when word metadata is absent', () => {
+      (service as any).handleTranscriptResult({ is_final: true, channel: { alternatives: [{ transcript: 'Keep all text.' }] } }, 'system')
+      expect(service.getTranscriptEntries()[0]).toMatchObject({ text: 'Keep all text.', speaker: 'them' })
+    })
+  })
+
+  describe('remembered speaker names', () => {
+    it('updates earlier turns and live labels after enough speech matches a remembered voice', async () => {
+      vi.mocked(voiceMemory.analyze).mockResolvedValue({ id: 'known', name: 'Maria', modelId: 'test', embeddings: [] })
+      ;(service as any).voiceCapture = new VoiceCapture((id, pcm) => (service as any).recognizeVoice(id, pcm))
+      const state = (service as any).systemConnection
+      state.ws = mockWsInstance; state.isConnected = true
+      service.sendAudio(Buffer.alloc(6 * 32000), 'system')
+      ;(service as any).handleTranscriptResult({ is_final: true, channel: { alternatives: [{ transcript: 'My name is Maria.', words: [{ word: 'Maria', speaker: 0, start: 0, end: 6 }] }] } }, 'system')
+      await vi.waitFor(() => expect(service.getTranscriptEntries()[0].speakerName).toBe('Maria'))
+      expect(voiceMemory.analyze).toHaveBeenCalledWith('voice-test', expect.any(String), expect.any(Buffer), true)
+      expect(service.getFullTranscript()).toBe('Maria: My name is Maria.')
+      expect(sessionManager.addTranscriptEntry).toHaveBeenLastCalledWith(expect.objectContaining({ speakerName: 'Maria', speakerProfileId: 'known' }))
+    })
+    it('keeps transcription working when voice analysis fails', async () => {
+      vi.mocked(voiceMemory.analyze).mockRejectedValueOnce(new Error('worker unavailable'))
+      ;(service as any).voiceCapture = new VoiceCapture((id, pcm) => (service as any).recognizeVoice(id, pcm))
+      const state = (service as any).systemConnection
+      state.ws = mockWsInstance; state.isConnected = true
+      service.sendAudio(Buffer.alloc(6 * 32000), 'system')
+      ;(service as any).handleTranscriptResult({ is_final: true, channel: { alternatives: [{ transcript: 'Keep my words.', words: [{ word: 'words', speaker: 0, start: 0, end: 6 }] }] } }, 'system')
+      await Promise.allSettled([...(service as any).voiceJobs])
+      expect(service.getTranscriptEntries()[0]).toMatchObject({ text: 'Keep my words.', speakerName: 'Speaker 1' })
+    })
   })
 
   describe('setWindows', () => {

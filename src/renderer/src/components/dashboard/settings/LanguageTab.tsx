@@ -22,8 +22,8 @@ function splitVocab(raw: string): string[] {
 }
 
 export function LanguageTab() {
-  const [transcriptionLang, setTranscriptionLang] = useState('en')
-  const [outputLang, setOutputLang] = useState('en')
+  const [transcriptionLang, setTranscriptionLang] = useState('multi')
+  const [outputLang, setOutputLang] = useState('auto')
   const [sttProvider, setSttProvider] = useState<SttProviderPreference>('auto')
   const [hasAssemblyKey, setHasAssemblyKey] = useState(false)
   const [hasDeepgramKey, setHasDeepgramKey] = useState(false)
@@ -119,7 +119,8 @@ export function LanguageTab() {
   const vocabOverPerTermLimit = vocabTerms.some((t) => t.length > VOCAB_MAX_PER_TERM)
 
   const transcriptionLanguages = [
-    { value: 'en', label: 'English (recommended)' },
+    { value: 'en', label: 'English' },
+    { value: 'ru', label: 'Russian (Русский)' },
     { value: 'multi', label: 'Auto-detect language' },
     { value: 'hi', label: 'Hindi (हिन्दी)' },
     { value: 'es', label: 'Spanish (Español)' },
@@ -143,7 +144,8 @@ export function LanguageTab() {
   ]
 
   const outputLanguages = [
-    { value: 'en', label: 'English (recommended)' },
+    { value: 'en', label: 'English' },
+    { value: 'ru', label: 'Russian (Русский)' },
     { value: 'auto', label: 'Auto-detect language' },
     { value: 'hi', label: 'Hindi (हिन्दी)' },
     { value: 'es', label: 'Spanish (Español)' },

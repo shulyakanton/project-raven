@@ -25,14 +25,18 @@ const TEAMS_NON_MEETING = new Set([
   'help', 'apps', 'tasks', 'shifts', 'communities', 'settings', 'more',
 ])
 
-function classify(title: string): MeetingPlatform | null {
+const MEET_EXIT_TITLE = /^(?:you(?:'ve| have)? left the meeting|вы покинули (?:встречу|видеовстречу))(?:$|\s*[-|·])/i
+const ZOOM_EXIT_TITLE = /^(?:zoom meeting (?:has )?ended|конференция zoom завершена)(?:$|[.!])/i
+
+export function classifyMeetingWindow(title: string): MeetingPlatform | null {
   const t = title.trim()
   if (!t) return null
   const lower = t.toLowerCase()
+  if (MEET_EXIT_TITLE.test(lower) || ZOOM_EXIT_TITLE.test(lower)) return null
 
-  // Zoom: the in-meeting window is "Zoom Meeting" / "Zoom Webinar".
+  // Zoom localizes the active meeting window title.
   // The main app window is "Zoom" / "Zoom Workplace", which must NOT match.
-  if (lower === 'zoom meeting' || lower.startsWith('zoom meeting') || lower.startsWith('zoom webinar')) {
+  if (lower.startsWith('zoom meeting') || lower.startsWith('zoom webinar') || lower === 'конференция zoom') {
     return 'zoom'
   }
 
@@ -73,6 +77,19 @@ function classify(title: string): MeetingPlatform | null {
   return null
 }
 
+/** A positive end signal when the application reuses its call window. */
+export function isMeetingLandingWindow(title: string, platform: MeetingPlatform): boolean {
+  const name = title.trim().toLowerCase()
+  if (classifyMeetingWindow(name) === platform) return false
+  switch (platform) {
+    case 'meet': return /^(google meet|meet)(?:$| [-|] (?:google chrome|microsoft edge|mozilla firefox|safari|brave|arc)$)/.test(name)
+      || MEET_EXIT_TITLE.test(name)
+    case 'zoom': return /^(?:zoom|zoom workplace)$/.test(name) || ZOOM_EXIT_TITLE.test(name)
+    case 'teams': return name === 'microsoft teams' || (name.includes('microsoft teams') && TEAMS_NON_MEETING.has(name.replace(/^\(\d+\)\s*/, '').split('|')[0].trim()))
+    case 'webex': return /^(?:cisco )?webex$/.test(name)
+  }
+}
+
 /**
  * Scan a list of window titles and return the first detected meeting, or null.
  */
@@ -81,7 +98,7 @@ export function detectMeetingFromWindows(
 ): DetectedMeeting | null {
   for (const raw of windowTitles) {
     if (!raw) continue
-    const platform = classify(raw)
+    const platform = classifyMeetingWindow(raw)
     if (platform) return { platform, title: raw.trim() }
   }
   return null

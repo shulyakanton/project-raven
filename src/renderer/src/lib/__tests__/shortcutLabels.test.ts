@@ -12,9 +12,9 @@ describe('shortcutLabels', () => {
     expect(modifierLabel(true)).toBe('⌘')
   })
 
-  it('shows Ctrl+Enter for Assist on Windows, not ⌘', () => {
-    expect(shortcutKeycaps('assist', false)).toEqual(['Ctrl', '↵'])
-    expect(shortcutKeycaps('assist', true)).toEqual(['⌘', '↵'])
+  it('shows Ctrl+Shift+Enter for Assist on Windows, not ⌘', () => {
+    expect(shortcutKeycaps('assist', false)).toEqual(['Ctrl', '⇧', '↵'])
+    expect(shortcutKeycaps('assist', true)).toEqual(['⌘', '⇧', '↵'])
   })
 
   it('does not advertise Cmd/Ctrl+R for recording (retired accelerator)', () => {

@@ -608,6 +608,8 @@ describe('Provider routing based on mode', () => {
       return '';
     });
 
+    vi.mocked(getProviderFromStore).mockResolvedValueOnce({ ...mockProvider, model: 'claude-haiku-4-5' });
+
     const handler = getResponseHandler();
     await handler({}, { transcript: 'test', action: 'assist' });
 

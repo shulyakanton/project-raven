@@ -22,6 +22,7 @@ export const MAX_SCREENSHOTS_PER_SESSION = 20
 
 export interface TimelineEntry {
   source: 'mic' | 'system'
+  speakerName?: string | null
   text: string
   timestamp: number
   isFinal: boolean
@@ -84,7 +85,7 @@ export function buildTimeline(params: {
   }
   leading.forEach(mark)
   finals.forEach((e, i) => {
-    lines.push(`${e.source === 'mic' ? params.displayName : 'Them'}: ${e.text}`)
+    lines.push(`${e.source === 'mic' ? params.displayName : (e.speakerName || 'Them')}: ${e.text}`)
     after.get(i)?.forEach(mark)
   })
   return { text: lines.join('\n'), ordered }
@@ -139,8 +140,8 @@ export function splitAssistScreenshots(
 const ZAI_VISION_MODELS = new Set(['glm-5v-turbo', 'glm-5.3-flash', 'glm-5.3-flashx'])
 
 /** Text-only GLM models answer 400 on image parts; every other catalog model reads images. */
-export function modelAcceptsImages(provider: 'anthropic' | 'openai' | 'zai' | 'local-gpt', model: string): boolean {
-  if (provider === 'local-gpt') return false
+export function modelAcceptsImages(provider: 'anthropic' | 'openai' | 'zai' | 'ollama' | 'local-gpt' | 'opencode-go', model: string): boolean {
+  if (provider === 'ollama' || provider === 'local-gpt') return false
   return provider === 'zai' ? ZAI_VISION_MODELS.has(model) : true
 }
 
@@ -150,7 +151,7 @@ export function modelAcceptsImages(provider: 'anthropic' | 'openai' | 'zai' | 'l
  * null means neither can, and Assist keeps sending every screenshot as an image.
  */
 export function pickScreenshotDescriber(params: {
-  provider: 'anthropic' | 'openai' | 'zai' | 'local-gpt'
+  provider: 'anthropic' | 'openai' | 'zai' | 'ollama' | 'local-gpt' | 'opencode-go'
   memoryModel: string
   assistModel: string
 }): 'memory' | 'assist' | null {

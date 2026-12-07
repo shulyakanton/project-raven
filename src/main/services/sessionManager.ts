@@ -11,6 +11,7 @@ import { generateSessionTitle } from '../claudeService';
 import { generateSessionSummary } from './summaryService';
 import { getScreenshotStore } from './screenshotStore';
 import { buildTimeline } from '../../shared/screenshots';
+import { voiceMemory } from './voiceMemory';
 import { indexSession } from './sessionIndexService';
 import { getSetting } from '../store';
 import { createLogger } from '../logger';
@@ -75,7 +76,7 @@ class SessionManager {
   private overlayWindow: BrowserWindow | null = null;
   private isIncognito = false;
   private _queueForSync: QueueFn | null = null;
-  private notesJobs = new Map<string, Promise<boolean>>();
+  private notesJobs = new Map<string, { selection?: string; job: Promise<boolean> }>();
   private assistSessionHook: AssistSessionHook | null = null;
 
   /**
@@ -374,6 +375,26 @@ class SessionManager {
     this.activeSession.transcript.sort((a, b) => a.timestamp - b.timestamp);
   }
 
+  renameSpeaker(sessionId: string, speakerId: string, name: string): { remembered: boolean; message: string } {
+    // eslint-disable-next-line no-control-regex
+    const hasControlCharacters = typeof name === 'string' && /[\x00-\x1f\x7f]/.test(name);
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200 ||
+        typeof speakerId !== 'string' || !speakerId || speakerId.length > 128 ||
+        typeof name !== 'string' || !name.trim() || name.trim().length > 100 || hasControlCharacters) {
+      throw new Error('Enter a speaker name between 1 and 100 characters.');
+    }
+    if (this.activeSession?.id === sessionId) throw new Error('Stop recording before renaming speakers.');
+    const session = databaseService.getSession(sessionId);
+    if (!session) throw new Error('Session not found.');
+    if (!session.transcript.some(e => e.source === 'system' && e.speakerId === speakerId)) throw new Error('Speaker not found.');
+    const transcript = session.transcript.map(e => e.source === 'system' && e.speakerId === speakerId ? { ...e, speakerName: name.trim() } : e);
+    databaseService.updateSession(sessionId, { transcript });
+    void indexSession(sessionId).catch(err => log.warn('Speaker index refresh failed:', err));
+    this.syncSessionToCloud(sessionId);
+    try { return voiceMemory.remember(sessionId, speakerId, name.trim()); }
+    catch { return { remembered: false, message: 'Name saved. The voice profile could not be stored; try assigning the name again.' }; }
+  }
+
   /**
    * Add an AI response to the active session
    */
@@ -475,6 +496,26 @@ class SessionManager {
     return endedSession;
   }
 
+  saveImportedRecording(title: string, recording: Pick<Session, 'transcript' | 'durationSeconds' | 'startedAt'> & { endedAt: number }): Session {
+    if (getSetting('incognitoMode')) throw new Error('Turn off Incognito to save an imported recording.')
+    const session = databaseService.createSession({
+      ...recording,
+      id: uuidv4(),
+      title: title.trim() || 'Imported recording',
+      modeId: databaseService.getActiveMode()?.id ?? null,
+      aiResponses: [],
+      summary: null,
+      insightsJson: null,
+      actionItemsJson: null,
+      followUpEmail: null,
+      segmentsJson: null,
+      assistMemoryJson: null,
+    })
+    this.sendDashboard('sessions:list-updated')
+    void this.finishEndedSession(session.id, session.title)
+    return session
+  }
+
   /**
    * Post-end housekeeping that does not need the notes model's summary:
    * an auto title for unnamed sessions, local indexing, and cloud sync.
@@ -500,14 +541,17 @@ class SessionManager {
    * Generate summary (+ title for unnamed sessions) on user request.
    * Dedupes in-flight work so repeated clicks share one job.
    */
-  generateAndStoreNotes(sessionId: string): Promise<boolean> {
+  generateAndStoreNotes(sessionId: string, selection?: string): Promise<boolean> {
     const existing = this.notesJobs.get(sessionId);
-    if (existing) return existing;
+    if (existing) {
+      if (existing.selection !== selection) throw new Error('Summary generation is already in progress with another model.');
+      return existing.job;
+    }
 
-    const job: Promise<boolean> = this.runNotesGeneration(sessionId).finally(() => {
-      if (this.notesJobs.get(sessionId) === job) this.notesJobs.delete(sessionId);
+    const job: Promise<boolean> = this.runNotesGeneration(sessionId, selection).finally(() => {
+      if (this.notesJobs.get(sessionId)?.job === job) this.notesJobs.delete(sessionId);
     });
-    this.notesJobs.set(sessionId, job);
+    this.notesJobs.set(sessionId, { selection, job });
     return job;
   }
 
@@ -515,7 +559,7 @@ class SessionManager {
     this.dashboardWindow?.webContents?.send(channel, ...args);
   }
 
-  private async runNotesGeneration(sessionId: string): Promise<boolean> {
+  private async runNotesGeneration(sessionId: string, selection?: string): Promise<boolean> {
     this.sendDashboard('sessions:summary-pending', sessionId);
     try {
       const session = databaseService.getSession(sessionId);
@@ -538,7 +582,7 @@ class SessionManager {
 
       if (!transcriptText.trim()) return false;
 
-      const result = await generateSessionSummary(transcriptText, modeId, images);
+      const result = await generateSessionSummary(transcriptText, modeId, images, selection);
 
       let notesOk = false;
       if (result.summary?.trim()) {
@@ -590,7 +634,7 @@ class SessionManager {
     const titleDisplayName = getSetting('displayName') || 'You';
     const transcriptText = session.transcript
       .filter((e) => e.isFinal)
-      .map((e) => `${e.source === 'mic' ? titleDisplayName : 'Them'}: ${e.text}`)
+      .map((e) => `${e.source === 'mic' ? titleDisplayName : (e.speakerName || 'Them')}: ${e.text}`)
       .join('\n');
 
     if (!transcriptText.trim()) {

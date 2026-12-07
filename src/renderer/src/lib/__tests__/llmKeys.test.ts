@@ -34,3 +34,8 @@ it('validates a Local GPT key by itself and alongside another vendor', () => {
   expect(planLlmKeyValidation({ anthropic: '', openai: '', zai: '', 'local-gpt': ' local-key ' })).toEqual({ primary: 'local-gpt', primaryKey: 'local-key' })
   expect(planLlmKeyValidation({ anthropic: 'ant', openai: '', zai: '', 'local-gpt': ' local-key ' })).toEqual({ primary: 'anthropic', primaryKey: 'ant', extras: { localGptKey: 'local-key' } })
 })
+
+it('validates OpenCode Go by itself and alongside saved provider keys', () => {
+  expect(planLlmKeyValidation({ 'opencode-go': ' go-key ' })).toEqual({ primary: 'opencode-go', primaryKey: 'go-key' })
+  expect(planLlmKeyValidation({ anthropic: 'ant', 'opencode-go': 'go' })).toEqual({ primary: 'anthropic', primaryKey: 'ant', extras: { opencodeGoKey: 'go' } })
+})

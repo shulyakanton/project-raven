@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
 }))
 
 import Anthropic from '@anthropic-ai/sdk'
-import { validateDeepgramKey, validateAnthropicKey, validateOpenAIKey, validateBothKeys, validateKeys, validateAssemblyAIKey, validateRecallKey, validateZaiKey, VALIDATION_TIMEOUT_MS } from '../validators'
+import { validateDeepgramKey, validateAnthropicKey, validateOpenAIKey, validateBothKeys, validateKeys, validateAssemblyAIKey, validateRecallKey, validateZaiKey, validateOpenCodeGoKey, VALIDATION_TIMEOUT_MS } from '../validators'
 
 function setElectronVersion(value: string | undefined): void {
   Object.defineProperty(process.versions, 'electron', {
@@ -511,5 +511,18 @@ describe('validateKeys with Z.ai', () => {
     expect(result.aiError).toBeUndefined()
     expect(result.zaiError).toBe('Invalid Z.ai API key.')
     expect(result.error).toBe('Invalid Z.ai API key.')
+  })
+})
+
+describe('OpenCode Go validation', () => {
+  it('checks subscription entitlement instead of the public model list', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetch)
+    expect(await validateOpenCodeGoKey('go-test-key')).toEqual({ valid: true })
+    expect(fetch).toHaveBeenCalledWith('https://opencode.ai/inference/go/v1/usage', expect.objectContaining({ headers: { Authorization: 'Bearer go-test-key' }, signal: expect.any(AbortSignal) }))
+  })
+  it.each([401, 403])('rejects missing key or subscription at HTTP %s', async status => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status }))
+    expect((await validateOpenCodeGoKey('go-test-key')).valid).toBe(false)
   })
 })

@@ -6,6 +6,7 @@ interface TranscriptEntry {
   source: 'mic' | 'system';
   text: string;
   speaker: 'you' | 'them';
+  speakerId?: string;
   speakerName?: string | null;
   timestamp: number;
   isFinal: boolean;
@@ -270,7 +271,7 @@ export function TranscriptTab() {
       )}
 
       {entries.map((entry, idx) => {
-        const isLastForSpeaker = !entries.slice(idx + 1).some(e => e.speaker === entry.speaker)
+        const isLastForSpeaker = entry.speaker === 'you' && !entries.slice(idx + 1).some(e => e.speaker === 'you')
         const interimText = isLastForSpeaker
           ? (entry.speaker === 'you' ? interims.mic : interims.system)
           : ''
@@ -296,7 +297,7 @@ export function TranscriptTab() {
         )
       })}
 
-      {interims.system && !entries.some(e => e.speaker === 'them') && (
+      {interims.system && (
         <div className="flex justify-start">
           <div className="max-w-[80%] rounded-2xl rounded-bl-md px-3 py-1.5 bg-white/10 text-white/90">
             <div className="text-[10px] leading-tight text-white/40">Them</div>

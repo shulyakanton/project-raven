@@ -1,25 +1,15 @@
 'use strict'
 
-/**
- * Ad-hoc fallback only. Developer ID packs (CSC_LINK / CSC_NAME, or
- * keychain auto-discovery) are signed by electron-builder after this
- * hook — do not overwrite that with `codesign --sign -`.
- *
- * Unsigned packs (`identity=null` / CSC_IDENTITY_AUTO_DISCOVERY=false)
- * leave Electron's default adhoc signature (Identifier=Electron,
- * Info.plist not bound). TCC then shows a "Raven" row in Screen
- * Recording while getMediaAccessStatus('screen') stays denied. Re-sign
- * the .app adhoc with our bundle id so the plist is bound. Helpers are
- * left alone (no --deep).
- *
- * Windows afterPack is a no-op.
- */
+/** Local builds reuse the certificate in login Keychain. Apple release signing stays with electron-builder. */
 
 const { execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const os = require('os')
+const { createHash } = require('crypto')
 
 const BUNDLE_ID = 'com.laxcorpresearch.raven'
+const LOCAL_CERTIFICATE = path.join(os.homedir(), 'Library/Application Support/project-raven/signing/raven-local.cer')
 
 /**
  * True when electron-builder will not apply a Developer ID signature.
@@ -47,20 +37,47 @@ function adhocSignMacApp(appPath, deps) {
   )
 }
 
+async function signLocalMacApp(appPath, certificatePath, deps = {}) {
+  const readFile = deps.readFileSync ?? fs.readFileSync
+  const sign = deps.signAsync ?? require('@electron/osx-sign').signAsync
+  const identity = createHash('sha1').update(readFile(certificatePath)).digest('hex').toUpperCase()
+  await sign({
+    app: appPath,
+    platform: 'darwin',
+    identity,
+    // A local certificate anchors the designated requirement without trusting a new root CA.
+    identityValidation: false,
+    preAutoEntitlements: false,
+    preEmbedProvisioningProfile: false,
+    ignore: filePath => /\/(?:linux|win32)\/|\.(?:dll|exe|so)(?:\.|$)/i.test(filePath),
+    optionsForFile: () => ({
+      entitlements: path.join(__dirname, '../build/entitlements.mac.plist'),
+      hardenedRuntime: true,
+      timestamp: 'none',
+    }),
+  })
+}
+
 /**
  * @param {{ electronPlatformName: string, appOutDir: string, packager: { appInfo: { productFilename: string } } }} context
  */
 async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return
-  if (!shouldAdhocSignMacApp()) return
+  if (process.env.CSC_LINK || process.env.CSC_NAME) return
   const appPath = path.join(
     context.appOutDir,
     `${context.packager.appInfo.productFilename}.app`,
   )
-  adhocSignMacApp(appPath)
+  if (fs.existsSync(LOCAL_CERTIFICATE)) {
+    await signLocalMacApp(appPath, LOCAL_CERTIFICATE)
+  } else if (shouldAdhocSignMacApp()) {
+    adhocSignMacApp(appPath)
+  }
 }
 
 module.exports = afterPack
 module.exports._adhocSignMacApp = adhocSignMacApp
 module.exports._shouldAdhocSignMacApp = shouldAdhocSignMacApp
 module.exports._BUNDLE_ID = BUNDLE_ID
+
+module.exports._signLocalMacApp = signLocalMacApp

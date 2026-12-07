@@ -5,6 +5,7 @@
   "asar": true,
   "asarUnpack": [
     "**/*.node",
+    "**/node_modules/sherpa-onnx*/**/*",
     "**/audiocapture"
   ],
   "productName": "Raven",
@@ -24,6 +25,7 @@
   // Tray PNGs are read from process.resourcesPath/tray when packaged
   // (src/main/trayManager.ts). Omitting this ships a fallback empty icon.
   "extraResources": [
+      { "from": "resources/voice", "to": "voice" },
     {
       "from": "resources/tray",
       "to": "tray"
@@ -48,6 +50,7 @@
       "NSScreenCaptureUsageDescription": "This app needs Screen Recording to capture system audio and screenshots."
     },
     "extraResources": [
+      { "from": "resources/voice", "to": "voice" },
       {
         "from": "resources/tray",
         "to": "tray"
@@ -89,6 +92,7 @@
     ],
     "artifactName": "${productName}-Windows-${version}-Setup.${ext}",
     "extraResources": [
+      { "from": "resources/voice", "to": "voice" },
       // Same mapping as top-level extraResources. Keep it on the
       // Windows list so a pack cannot drop tray PNGs (empty Tray).
       {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createLogger } from '../../../lib/logger'
+import type { ChatGptSlot, ChatGptStatus } from '../../../../../shared/chatGpt'
 import {
   AI_PROVIDERS,
   MEMORY_MODELS,
@@ -73,10 +74,56 @@ export function ModelsTab() {
     effort: DEFAULT_EFFORT,
   })
   const [notesExplicit, setNotesExplicit] = useState(false)
+  const [chatGpt, setChatGpt] = useState<ChatGptStatus>({ connected: false, models: [] })
+  const [chatGptEnabled, setChatGptEnabled] = useState(true)
+  const [chatGptBusy, setChatGptBusy] = useState(false)
+  const [chatGptMessage, setChatGptMessage] = useState('')
+  const [chatGptError, setChatGptError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    void window.raven.storeGet('chatGptEnabled').then((v) => { if (active) setChatGptEnabled(v !== false) })
+    void window.raven.chatGpt.status().then((result) => {
+      if (!active) return
+      if ('__ipcError' in result) setChatGptError(result.error)
+      else setChatGpt(result)
+    }).catch(() => {
+      if (active) setChatGptError('Could not read the ChatGPT connection.')
+    })
+    return () => { active = false }
+  }, [])
+
+  const changeChatGpt = async (action: 'connect' | 'disconnect' | ChatGptSlot, model?: string) => {
+    setChatGptBusy(true)
+    setChatGptError('')
+    setChatGptMessage('')
+    try {
+      if (action === 'disconnect') {
+        const result = await window.raven.chatGpt.disconnect()
+        if ('__ipcError' in result) throw new Error(result.error)
+        setChatGpt({ connected: false, models: [] })
+        if (!result.revoked) setChatGptMessage('Disconnected locally. You can revoke Raven access in ChatGPT settings.')
+      } else {
+        const result = action === 'connect'
+          ? await window.raven.chatGpt.connect()
+          : await window.raven.chatGpt.selectModel(action, model ?? '')
+        if ('__ipcError' in result) throw new Error(result.error)
+        setChatGpt(result)
+        if (action === 'connect') { await window.raven.storeSet('chatGptEnabled', true); setChatGptEnabled(true) }
+        if (action === 'connect') setChatGptMessage('Raven now uses your ChatGPT plan for Live assist and Notes.')
+      }
+    } catch (error) {
+      setChatGptError(error instanceof Error ? error.message : 'Could not update the ChatGPT connection.')
+    } finally {
+      setChatGptBusy(false)
+    }
+  }
   const [hasKeyFor, setHasKeyFor] = useState<Record<AIProviderName, boolean>>({
     anthropic: false,
     openai: false,
+    'opencode-go': false,
     zai: false,
+    ollama: false,
     'local-gpt': false,
   })
   const [saveState, setSaveState] = useState<'idle' | 'saved'>('idle')
@@ -96,6 +143,8 @@ export function ModelsTab() {
           openaiKey,
           zaiKey,
           localGptKey,
+          ollamaKey,
+          opencodeGoKey,
         ] = await Promise.all([
           window.raven.storeGet('aiProvider'),
           window.raven.storeGet('aiModel'),
@@ -107,6 +156,8 @@ export function ModelsTab() {
           window.raven.storeGet('openaiApiKey'),
           window.raven.storeGet('zaiApiKey'),
           window.raven.storeGet('localGptApiKey'),
+          window.raven.storeGet('ollamaApiKey'),
+          window.raven.storeGet('opencodeGoApiKey'),
         ])
 
         const liveProvider = parseAIProviderName(aiProviderRaw) ?? 'anthropic'
@@ -118,7 +169,7 @@ export function ModelsTab() {
         setNotes(notesSlotFromStore(notesProvider, notesModelRaw, notesEffortRaw, notesProvider))
 
         const present = (v: unknown) => typeof v === 'string' && v.trim().length > 0
-        setHasKeyFor({ anthropic: present(anthropicKey), openai: present(openaiKey), zai: present(zaiKey), 'local-gpt': present(localGptKey) })
+        setHasKeyFor({ 'opencode-go': present(opencodeGoKey), anthropic: present(anthropicKey), openai: present(openaiKey), zai: present(zaiKey), ollama: present(ollamaKey), 'local-gpt': present(localGptKey) })
       } catch (error) {
         log.error('Failed to load model settings:', error)
       }
@@ -177,6 +228,49 @@ export function ModelsTab() {
 
   return (
     <div className="space-y-6 max-w-lg">
+      <section className="rounded-lg border border-gray-200 p-4 space-y-3" aria-label="ChatGPT plan">
+        <div>
+          <h4 className="text-sm font-medium text-gray-900">ChatGPT plan</h4>
+          <p className="mt-1 text-sm text-gray-500">
+            Use your ChatGPT plan for Live assist and meeting notes.
+          </p>
+        </div>
+        {chatGpt.connected && (
+          <>
+            <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={chatGptEnabled} onChange={async (e) => { const enabled = e.target.checked; await window.raven.storeSet('chatGptEnabled', enabled); setChatGptEnabled(enabled) }} />Use ChatGPT for Live assist and Notes</label>
+            <p className="text-sm text-gray-700">{chatGpt.email || 'ChatGPT connected'}</p>
+            {(['assist', 'notes'] as const).map((slot) => (
+              <label key={slot} className="block text-xs font-medium text-gray-600">
+                {slot === 'assist' ? 'Live assist model' : 'Notes model'}
+                <select
+                  className="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                  value={chatGpt[slot]}
+                  disabled={chatGptBusy}
+                  onChange={(event) => void changeChatGpt(slot, event.target.value)}
+                >
+                  {chatGpt.models.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                </select>
+              </label>
+            ))}
+          </>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" data-oai-siwc-button="" disabled={chatGptBusy}
+            className="rounded-lg bg-gray-950 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+            onClick={() => void changeChatGpt('connect')}>
+            {chatGpt.connected ? 'Reconnect ChatGPT' : 'Continue with ChatGPT'}
+          </button>
+          {chatGpt.connected && (
+            <button type="button" disabled={chatGptBusy}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:opacity-50"
+              onClick={() => void changeChatGpt('disconnect')}>Disconnect</button>
+          )}
+        </div>
+        {chatGptBusy && <p role="status" className="text-xs text-gray-600">Waiting for ChatGPT…</p>}
+        {chatGptError && <p role="alert" className="text-xs text-red-700">{chatGptError}</p>}
+        {chatGptMessage && <p role="status" className="text-xs text-gray-700">{chatGptMessage}</p>}
+      </section>
+      {(!chatGpt.connected || !chatGptEnabled) && <>
       <p className="text-sm text-gray-500">
         Keys stay under API Keys. Live assist is the overlay. Notes is titles, summaries, and insights after a call — Haiku / Luna / GLM Flash only.
       </p>
@@ -227,6 +321,7 @@ export function ModelsTab() {
       {saveState === 'saved' && (
         <p className="text-xs text-green-700">Saved</p>
       )}
+      </>}
     </div>
   )
 }
@@ -277,7 +372,7 @@ function ModelSlotCard({
     // switch GLM-5.3 Flash reasoning off.
     const effort = fastOnly
       ? resolveSettingsPickerEffort(undefined, provider)
-      : (resolveEffort(provider, model, slot.effort) ?? DEFAULT_EFFORT)
+      : (resolveEffort(provider, model, provider === 'opencode-go' ? 'max' : slot.effort) ?? DEFAULT_EFFORT)
     onChange({ provider, model, effort })
   }
 
@@ -327,7 +422,9 @@ function ModelSlotCard({
       <div className="grid grid-cols-2 gap-3">
         {providerBtn('anthropic', 'Anthropic', 'Claude models')}
         {providerBtn('openai', 'OpenAI', 'GPT models')}
+        {providerBtn('opencode-go', 'OpenCode Go', 'GLM-5.3 Flash')}
         {providerBtn('zai', 'Z.ai', 'GLM models')}
+        {providerBtn('ollama', 'Ollama Cloud', 'GLM models')}
         {providerBtn('local-gpt', 'Gemma 4', 'OpenAI compatible API')}
       </div>
 

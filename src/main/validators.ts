@@ -247,6 +247,8 @@ export async function validateBothKeys(
 
 export interface ValidateKeysExtras {
   openaiKey?: string
+  opencodeGoKey?: string
+  ollamaKey?: string
   zaiKey?: string
   localGptKey?: string
   gemma4BaseUrl?: string
@@ -258,6 +260,8 @@ export interface ValidateKeysResult {
   deepgramError?: string
   aiError?: string
   openaiError?: string
+  opencodeGoError?: string
+  ollamaError?: string
   zaiError?: string
   localGptError?: string
 }
@@ -265,7 +269,9 @@ export interface ValidateKeysResult {
 const LLM_KEY_VALIDATORS: Record<AIProviderName, (apiKey: string) => Promise<{ valid: boolean; error?: string }>> = {
   anthropic: (apiKey) => validateAnthropicKey(apiKey),
   openai: (apiKey) => validateOpenAIKey(apiKey),
+  'opencode-go': (apiKey) => validateOpenCodeGoKey(apiKey),
   zai: (apiKey) => validateZaiKey(apiKey),
+  ollama: (apiKey) => validateOllamaKey(apiKey),
   'local-gpt': (apiKey) => validateLocalGptKey(apiKey, ''),
 }
 
@@ -283,17 +289,23 @@ export async function validateKeys(
 ): Promise<ValidateKeysResult> {
   const secondaryOpenaiKey = aiProvider !== 'openai' ? extras?.openaiKey?.trim() : undefined
   const secondaryLocalGptKey = aiProvider !== 'local-gpt' ? extras?.localGptKey?.trim() : undefined
+  const secondaryGoKey = aiProvider !== 'opencode-go' ? extras?.opencodeGoKey?.trim() : undefined
+  const secondaryOllamaKey = aiProvider !== 'ollama' ? extras?.ollamaKey?.trim() : undefined
   const secondaryZaiKey = aiProvider !== 'zai' ? extras?.zaiKey?.trim() : undefined
 
   const ok = Promise.resolve({ valid: true as const })
-  const [deepgramResult, aiResult, openaiResult, zaiResult, localGptResult] = await Promise.all([
+  const [deepgramResult, aiResult, openaiResult, zaiResult, localGptResult, ollamaResult, goResult] = await Promise.all([
     deepgramKey ? validateDeepgramKey(deepgramKey) : ok,
     aiProvider === 'local-gpt' ? validateLocalGptKey(aiKey, extras?.gemma4BaseUrl ?? '') : LLM_KEY_VALIDATORS[aiProvider](aiKey),
     secondaryOpenaiKey ? validateOpenAIKey(secondaryOpenaiKey) : ok,
     secondaryZaiKey ? validateZaiKey(secondaryZaiKey) : ok,
     secondaryLocalGptKey ? validateLocalGptKey(secondaryLocalGptKey, extras?.gemma4BaseUrl ?? '') : ok,
+    secondaryOllamaKey ? validateOllamaKey(secondaryOllamaKey) : ok,
+    secondaryGoKey ? validateOpenCodeGoKey(secondaryGoKey) : ok,
   ])
 
+  const opencodeGoError = goResult.valid ? undefined : (goResult.error || 'Invalid OpenCode Go key.')
+  const ollamaError = ollamaResult.valid ? undefined : (ollamaResult.error || 'Invalid Ollama Cloud key.')
   const aiName = PROVIDER_LABELS[aiProvider]
   const deepgramError = deepgramResult.valid ? undefined : (deepgramResult.error || 'Invalid Deepgram key.')
   const aiError = aiResult.valid ? undefined : (aiResult.error || `Invalid ${aiName} key.`)
@@ -302,11 +314,13 @@ export async function validateKeys(
 
   const localGptError = localGptResult.valid ? undefined : (localGptResult.error || 'Invalid Gemma 4 key.')
 
-  if (deepgramError || aiError || openaiError || zaiError || localGptError) {
+  if (opencodeGoError || deepgramError || aiError || openaiError || zaiError || localGptError || ollamaError) {
     const failures: Array<{ name: string; error: string }> = []
     if (deepgramError) failures.push({ name: 'Deepgram', error: deepgramError })
     if (aiError) failures.push({ name: aiName, error: aiError })
     if (openaiError) failures.push({ name: 'OpenAI', error: openaiError })
+    if (opencodeGoError) failures.push({ name: 'OpenCode Go', error: opencodeGoError })
+    if (ollamaError) failures.push({ name: 'Ollama Cloud', error: ollamaError })
     if (zaiError) failures.push({ name: 'Z.ai', error: zaiError })
     if (localGptError) failures.push({ name: 'Gemma 4', error: localGptError })
     const error = failures.length > 1
@@ -318,10 +332,37 @@ export async function validateKeys(
       deepgramError,
       aiError,
       ...(secondaryOpenaiKey ? { openaiError } : {}),
+      ...(secondaryGoKey ? { opencodeGoError } : {}),
+      ...(secondaryOllamaKey ? { ollamaError } : {}),
       ...(secondaryZaiKey ? { zaiError } : {}),
       ...(secondaryLocalGptKey ? { localGptError } : {}),
     }
   }
 
   return { valid: true }
+}
+
+export async function validateOllamaKey(apiKey: string): Promise<{ valid: boolean; error?: string }> {
+  try {
+    // The models endpoint is public, so only a chat probe verifies credentials.
+    const OpenAI = (await import('openai')).default
+    const client = new OpenAI({ apiKey, baseURL: 'https://ollama.com/v1', timeout: VALIDATION_TIMEOUT_MS, maxRetries: 0 })
+    await client.chat.completions.create({ model: 'glm-5.3-flash', messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false })
+    return { valid: true }
+  } catch (err) {
+    const status = statusFromUnknown(err)
+    if (status === 401 || status === 403) return { valid: false, error: 'Invalid Ollama Cloud API key.' }
+    if (status !== undefined) return { valid: false, error: `Ollama Cloud returned status ${status}.` }
+    return vendorUnreachable('Ollama Cloud', err)
+  }
+}
+
+export async function validateOpenCodeGoKey(apiKey: string): Promise<{ valid: boolean; error?: string }> {
+  try {
+    const response = await vendorGet('https://opencode.ai/inference/go/v1/usage', { Authorization: `Bearer ${apiKey}` })
+    if (response.ok) return { valid: true }
+    if (response.status === 401) return { valid: false, error: 'Invalid OpenCode Go API key.' }
+    if (response.status === 403) return { valid: false, error: 'OpenCode Go subscription required or access denied.' }
+    return { valid: false, error: `OpenCode Go returned status ${response.status}.` }
+  } catch (err) { return vendorUnreachable('OpenCode Go', err) }
 }

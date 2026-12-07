@@ -44,8 +44,11 @@ interface TranscriptionProvider {
 export const AUDIO_SILENCE_WARN_THRESHOLD_MS = 20_000
 export const AUDIO_SILENCE_CHECK_INTERVAL_MS = 5_000
 
+type StopReason = 'USER_STOP' | 'TRANSCRIPTION_FAILED' | 'SESSION_TIME_LIMIT' | 'CAPTURE_DIED' | 'MEETING_ENDED'
+
 export class AudioManager {
   private isRecording = false
+  private stopping: Promise<{ success: boolean; duration: number }> | null = null
   private isStarting = false
   private dashboardWindow: BrowserWindow | null = null
   private overlayWindow: BrowserWindow | null = null
@@ -152,7 +155,7 @@ export class AudioManager {
     })
 
     ipcMain.handle('audio:start-recording', async (_event, deviceId?: string, opts?: { resumeSessionId?: string }) => {
-      if (this.isRecording || this.isStarting) {
+      if (this.isRecording || this.isStarting || this.stopping) {
         log.warn('Recording already in progress or starting')
         return { success: false, error: 'Recording already in progress' }
       }
@@ -405,7 +408,22 @@ export class AudioManager {
     }
   }
 
-  private async stopRecordingInternal(opts: { reason: 'USER_STOP' | 'TRANSCRIPTION_FAILED' | 'SESSION_TIME_LIMIT' | 'CAPTURE_DIED' }): Promise<{ success: boolean; duration: number }> {
+  async stopAfterMeeting(): Promise<void> {
+    if (!this.isRecording || this.stopping) return
+    await this.stopRecordingInternal({ reason: 'MEETING_ENDED' })
+    this.broadcastNotification({
+      title: 'Meeting ended', body: 'Raven stopped recording.', type: 'info', autoDismissMs: 6000,
+    })
+  }
+
+  private stopRecordingInternal(opts: { reason: StopReason }): Promise<{ success: boolean; duration: number }> {
+    if (!this.stopping) {
+      this.stopping = this.finishRecording(opts.reason).finally(() => { this.stopping = null })
+    }
+    return this.stopping
+  }
+
+  private async finishRecording(reason: StopReason): Promise<{ success: boolean; duration: number }> {
     this.clearSessionTimer()
     this.clearTranscriptionRetryLoop()
     this.stopSilenceWatchdog()
@@ -439,7 +457,7 @@ export class AudioManager {
     this.recordingStartTime = null
     this.broadcastRecordingState(false, session?.id || null)
 
-    if (opts.reason === 'TRANSCRIPTION_FAILED') {
+    if (reason === 'TRANSCRIPTION_FAILED') {
       this.broadcastTranscriptionConnectionState({
         phase: 'failed',
         provider: null,
@@ -455,7 +473,7 @@ export class AudioManager {
       this.dashboardWindow.focus()
     }
     log.info(
-      `Recording stopped (${opts.reason}). Chunks: ${this.chunkCount}, Duration: ${Math.round(duration / 1000)}s`
+      `Recording stopped (${reason}). Chunks: ${this.chunkCount}, Duration: ${Math.round(duration / 1000)}s`
     )
     return { success: true, duration }
   }
@@ -800,6 +818,7 @@ export class AudioManager {
   }
 
   async shutdown(): Promise<void> {
+    if (this.stopping) { await this.stopping; return }
     if (!this.isRecording) return
 
     log.info('Shutdown: stopping active recording...')

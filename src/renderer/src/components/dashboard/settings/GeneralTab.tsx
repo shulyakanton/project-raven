@@ -16,6 +16,7 @@ export function GeneralTab() {
   const [stealth, setStealth] = useState(false)
   const [openOnLogin, setOpenOnLogin] = useState(false)
   const [meetingAutoStart, setMeetingAutoStart] = useState<MeetingAutoStart>('prompt')
+  const [meetingAutoStop, setMeetingAutoStop] = useState(true)
   const [appVersion, setAppVersion] = useState('...')
   const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' })
   const checkInFlightRef = useRef(false)
@@ -25,6 +26,7 @@ export function GeneralTab() {
       const settings = await window.raven.storeGetAll()
       setStealth(settings.stealthEnabled as boolean)
       setOpenOnLogin(settings.openOnLogin as boolean)
+      setMeetingAutoStop(settings.meetingAutoStop === true)
       if (settings.meetingAutoStart) {
         setMeetingAutoStart(settings.meetingAutoStart as MeetingAutoStart)
       }
@@ -193,7 +195,7 @@ export function GeneralTab() {
                 {([
                   { value: 'prompt', label: 'Ask me to start', hint: 'Show a quick prompt' },
                   { value: 'auto', label: 'Start automatically', hint: 'Begin recording right away' },
-                  { value: 'off', label: 'Do nothing', hint: 'Never detect meetings' },
+                  { value: 'off', label: 'Do nothing', hint: 'Start recordings manually' },
                 ] as Array<{ value: MeetingAutoStart; label: string; hint: string }>).map((opt) => (
                   <button
                     key={opt.value}
@@ -222,6 +224,16 @@ export function GeneralTab() {
                   </button>
                 ))}
               </div>
+              <label className="mt-4 flex items-start gap-2 text-sm text-gray-900">
+                <input type="checkbox" className="mt-0.5" checked={meetingAutoStop} onChange={async e => {
+                  const enabled = e.target.checked
+                  await window.raven.storeSet('meetingAutoStop', enabled)
+                  setMeetingAutoStop(enabled)
+                }} />
+                <span>Stop recording when the meeting ends
+                  <span className="block text-xs text-gray-500">Also applies to manually started recordings when Raven recognizes the call window.</span>
+                </span>
+              </label>
             </div>
           </div>
         </div>

@@ -52,6 +52,14 @@ describe('store', () => {
     mockIsEncryptionAvailable.mockReturnValue(false)
   })
 
+  it('encrypts the Ollama key and excludes it from settings snapshots', () => {
+    mockIsEncryptionAvailable.mockReturnValue(true)
+    saveSetting('ollamaApiKey', 'test-ollama-key')
+    expect(mockEncryptString).toHaveBeenCalledWith('test-ollama-key')
+    expect(mockSet).toHaveBeenCalledWith('ollamaApiKey', Buffer.from('enc-test-ollama-key').toString('base64'))
+    expect(getAllSettings().ollamaApiKey).toBe('')
+  })
+
   describe('getStore', () => {
     it('returns the store instance', () => {
       const store = getStore()

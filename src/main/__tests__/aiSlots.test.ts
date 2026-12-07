@@ -19,10 +19,11 @@ const ANTHROPIC_CATALOG = ['claude-haiku-4-5', 'claude-sonnet-4-6', 'claude-sonn
 const OPENAI_CATALOG = ['gpt-5.6-luna', 'gpt-5.2']
 
 describe('aiSlots', () => {
-  it('parseAIProviderName accepts the four supported providers', () => {
+  it('parseAIProviderName accepts the supported providers', () => {
     expect(parseAIProviderName('anthropic')).toBe('anthropic')
     expect(parseAIProviderName('openai')).toBe('openai')
     expect(parseAIProviderName('zai')).toBe('zai')
+    expect(parseAIProviderName('ollama')).toBe('ollama')
     expect(parseAIProviderName('local-gpt')).toBe('local-gpt')
     expect(parseAIProviderName('gemini')).toBeNull()
     expect(parseAIProviderName('')).toBeNull()
@@ -30,12 +31,14 @@ describe('aiSlots', () => {
   })
 
   it('maps every provider to a label and an API key field', () => {
-    expect(AI_PROVIDERS).toEqual(['anthropic', 'openai', 'zai', 'local-gpt'])
-    expect(PROVIDER_LABELS).toEqual({ anthropic: 'Anthropic', openai: 'OpenAI', zai: 'Z.ai', 'local-gpt': 'Gemma 4' })
+    expect(AI_PROVIDERS).toEqual(['anthropic', 'openai', 'zai', 'ollama', 'local-gpt', 'opencode-go'])
+    expect(PROVIDER_LABELS).toEqual({ anthropic: 'Anthropic', openai: 'OpenAI', zai: 'Z.ai', 'opencode-go': 'OpenCode Go', ollama: 'Ollama Cloud', 'local-gpt': 'Gemma 4' })
     expect(PROVIDER_API_KEY_FIELD).toEqual({
       anthropic: 'anthropicApiKey',
       openai: 'openaiApiKey',
       zai: 'zaiApiKey',
+      'opencode-go': 'opencodeGoApiKey',
+      ollama: 'ollamaApiKey',
       'local-gpt': 'localGptApiKey',
     })
   })
@@ -101,4 +104,10 @@ describe('aiSlots', () => {
     expect(MEMORY_MODELS.anthropic).not.toBe(NOTES_FAST_MODELS.anthropic)
     expect(MEMORY_MODELS.openai).not.toBe(NOTES_FAST_MODELS.openai)
   })
+})
+
+it('defaults OpenCode Go notes to GLM-5.3 Flash with max reasoning', () => {
+  expect(resolveSettingsPickerModel('opencode-go', undefined)).toBe('glm-5.3-flash')
+  expect(resolveSettingsPickerEffort(undefined, 'opencode-go')).toBe('max')
+  expect(resolveSettingsPickerEffort('max', 'opencode-go')).toBe('max')
 })

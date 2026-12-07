@@ -1,6 +1,19 @@
+import type { ChatGptSlot } from '../shared/chatGpt'
 import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('raven', {
+  chatGpt: {
+    status: () => ipcRenderer.invoke('chatgpt:status'),
+    connect: () => ipcRenderer.invoke('chatgpt:connect'),
+    disconnect: () => ipcRenderer.invoke('chatgpt:disconnect'),
+    selectModel: (slot: ChatGptSlot, id: string) => ipcRenderer.invoke('chatgpt:model', slot, id),
+  },
+  dictation: {
+    getState: () => ipcRenderer.invoke('dictation:get-state'),
+    setShortcut: (shortcut: string) => ipcRenderer.invoke('dictation:set-shortcut', shortcut),
+    suspendShortcut: () => ipcRenderer.invoke('dictation:suspend-shortcut'),
+    resumeShortcut: () => ipcRenderer.invoke('dictation:resume-shortcut'),
+  },
   storeGetAll: () => ipcRenderer.invoke('store:get-all'),
   storeGet: (key: string) => ipcRenderer.invoke('store:get', key),
   storeSet: (key: string, value: unknown) => ipcRenderer.invoke('store:set', key, value),
@@ -10,7 +23,7 @@ contextBridge.exposeInMainWorld('raven', {
     deepgramKey: string,
     anthropicKey: string,
     openaiKey?: string,
-    extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; localGptApiKey?: string },
+    extras?: { assemblyaiApiKey?: string; recallApiKey?: string; zaiApiKey?: string; opencodeGoApiKey?: string; ollamaApiKey?: string; localGptApiKey?: string },
   ) => ipcRenderer.invoke('store:save-api-keys', deepgramKey, anthropicKey, openaiKey, extras),
   apiKeysHas: () => ipcRenderer.invoke('store:has-api-keys'),
   apiKeysClear: () => ipcRenderer.invoke('store:clear-api-keys'),
@@ -20,9 +33,9 @@ contextBridge.exposeInMainWorld('raven', {
   // extras validates secondary LLM keys in the same (cooldown-limited) call.
   validateKeys: (
     deepgramKey: string,
-    aiProvider: 'anthropic' | 'openai' | 'zai' | 'local-gpt',
+    aiProvider: 'anthropic' | 'openai' | 'zai' | 'ollama' | 'local-gpt' | 'opencode-go',
     aiKey: string,
-    extras?: { openaiKey?: string; zaiKey?: string; localGptKey?: string; gemma4BaseUrl?: string },
+    extras?: { openaiKey?: string; zaiKey?: string; opencodeGoKey?: string; ollamaKey?: string; localGptKey?: string; gemma4BaseUrl?: string },
   ) => ipcRenderer.invoke('validate-keys', deepgramKey, aiProvider, aiKey, extras),
   validateAssemblyAIKey: (apiKey: string) =>
     ipcRenderer.invoke('validate-assemblyai-key', apiKey),
@@ -76,7 +89,10 @@ contextBridge.exposeInMainWorld('raven', {
       return () => { ipcRenderer.removeListener('screenshots:changed', listener) }
     },
   },
+  voices: { list: () => ipcRenderer.invoke('voices:list'), forget: (id: string) => ipcRenderer.invoke('voices:forget', id) },
   sessions: {
+    importRecording: () => ipcRenderer.invoke('sessions:import-recording'),
+    renameSpeaker: (id: string, speakerId: string, name: string) => ipcRenderer.invoke('sessions:rename-speaker', id, speakerId, name),
     create: (session: unknown) => ipcRenderer.invoke('sessions:create', session),
     update: (id: string, updates: unknown) => ipcRenderer.invoke('sessions:update', id, updates),
     get: (id: string) => ipcRenderer.invoke('sessions:get', id),
@@ -86,7 +102,8 @@ contextBridge.exposeInMainWorld('raven', {
     addMessage: (sessionId: string, role: 'user' | 'assistant', content: string) =>
       ipcRenderer.invoke('sessions:add-message', sessionId, role, content),
     delete: (id: string) => ipcRenderer.invoke('sessions:delete', id),
-    regenerateSummary: (id: string) => ipcRenderer.invoke('sessions:regenerate-summary', id),
+    summaryModels: () => ipcRenderer.invoke('sessions:summary-models'),
+    regenerateSummary: (id: string, selection?: string) => ipcRenderer.invoke('sessions:regenerate-summary', id, selection),
     draftFollowup: (id: string) => ipcRenderer.invoke('sessions:draft-followup', id),
     sendSummary: (id: string) => ipcRenderer.invoke('sessions:send-summary', id),
     export: (id: string, format: 'markdown' | 'pdf', includeTranscript?: boolean) =>

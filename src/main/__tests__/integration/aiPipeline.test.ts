@@ -6,6 +6,8 @@
  */
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
+vi.mock('../../services/ai/chatGptAuth', () => ({ chatGptStatus: () => ({ connected: false, models: [] }) }))
+
 const { mockStoreGet, mockAnthropicCreate, mockAnthropicStream, mockOpenAICreate } = vi.hoisted(() => ({
   mockStoreGet: vi.fn(),
   mockAnthropicCreate: vi.fn(),

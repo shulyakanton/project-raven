@@ -1,5 +1,7 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest'
 
+vi.mock('../services/ai/chatGptAuth', () => ({ chatGptStatus: vi.fn(() => ({ connected: false, models: [] })) }))
+
 const { mockStoreGet } = vi.hoisted(() => ({
   mockStoreGet: vi.fn(),
 }))
@@ -21,7 +23,9 @@ vi.mock('../../main/logger', () => ({
   }),
 }))
 
-import { getProvider, clearProviderCache, getProviderFromStore, getFastProvider, getMemoryProvider, getNotesProvider } from '../services/ai/providerFactory'
+import { chatGptStatus } from '../services/ai/chatGptAuth'
+import { ChatGptProvider } from '../services/ai/chatGptProvider'
+import { getSummaryModelOptions, getProvider, clearProviderCache, getProviderFromStore, getFastProvider, getMemoryProvider, getNotesProvider } from '../services/ai/providerFactory'
 import { AnthropicProvider } from '../services/ai/anthropicProvider'
 import { OpenAIProvider } from '../services/ai/openaiProvider'
 import { ZaiProvider } from '../services/ai/zaiProvider'
@@ -391,6 +395,27 @@ describe('providerFactory', () => {
   })
 
   describe('getNotesProvider', () => {
+    it('honors explicit routes with a connected ChatGPT account and validates the selected catalog', async () => {
+      const account = { connected: true, notes: 'plan-default', models: [
+        { id: 'plan-default', label: 'Default' }, { id: 'plan-other', label: 'Other' },
+      ] }
+      vi.mocked(chatGptStatus).mockReturnValue(account)
+      try {
+        mockStoreGet.mockImplementation((key: string) => key === 'openaiApiKey' ? 'test-only' : '')
+        const options = await getSummaryModelOptions()
+        expect(options.defaultLabel).toContain('ChatGPT')
+        expect(options.models.every(m => /^(openai|chatgpt):/.test(m.id))).toBe(true)
+        expect(await getNotesProvider()).toBeInstanceOf(ChatGptProvider)
+        expect(await getNotesProvider('openai:gpt-5.2')).toBeInstanceOf(OpenAIProvider)
+        expect((await getNotesProvider('chatgpt:plan-other')).model).toBe('plan-other')
+        await expect(getNotesProvider('openai:unknown')).rejects.toThrow('Unknown summary model')
+        await expect(getNotesProvider('chatgpt:unknown')).rejects.toThrow('select another model')
+        await expect(getNotesProvider('zai:glm-5.2')).rejects.toThrow('No API key')
+      } finally {
+        vi.mocked(chatGptStatus).mockReturnValue({ connected: false, models: [] })
+      }
+    })
+
     it('falls back to FAST_MODELS when notesModel is unset, ignoring aiModel', async () => {
       mockStoreGet.mockImplementation((key: string, defaultVal?: unknown) => {
         const data: Record<string, unknown> = {
@@ -586,4 +611,18 @@ describe('Local GPT store routing', () => {
     } as Record<string, unknown>)[key])
     await expect(getProviderFromStore()).rejects.toThrow('No API key configured for local-gpt')
   })
+})
+
+import { chatGptStatus } from '../services/ai/chatGptAuth'
+
+it('uses Go assist and notes when a saved ChatGPT connection is disabled', async () => {
+  vi.mocked(chatGptStatus).mockReturnValueOnce({ connected: true, models: [], assist: 'gpt-6.1-terra', notes: 'gpt-6.1-terra' })
+  const data: Record<string, unknown> = { aiProvider: 'opencode-go', aiModel: 'glm-5.3-flash', aiEffort: 'max', notesProvider: 'opencode-go', notesEffort: 'max', chatGptEnabled: false, opencodeGoApiKey: 'go-test-key' }
+  mockStoreGet.mockImplementation((key: string) => data[key])
+  clearProviderCache()
+  const assist = await getProviderFromStore()
+  const notes = await getNotesProvider()
+  expect(assist.name).toBe('opencode-go')
+  expect(notes).toBe(assist)
+  expect(assist.model).toBe('glm-5.3-flash')
 })
