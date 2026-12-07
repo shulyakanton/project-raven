@@ -51,13 +51,14 @@ describe('publishSummary', () => {
     })
   })
 
-  it('logs the request headers and full body, but not the token, when n8n rejects it', async () => {
+  it('logs the request headers and body size, but not the token or the summary, when n8n rejects it', async () => {
     warn.mockClear()
     fetchMock.mockResolvedValue(new Response('', { status: 403 }))
 
     await publishSummary({ url: 'https://n8n.example.com/w', token: 'secret-token', meetingKey: 'k', summary: 's' })
 
-    expect(warn).toHaveBeenCalledWith('n8n webhook request body:', '{"meeting_key":"k","summary":"s"}')
+    expect(warn).toHaveBeenCalledWith('n8n webhook request body size:', 33, 'chars')
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('"summary":"s"')
     expect(warn).toHaveBeenCalledWith('n8n webhook request headers:', {
       'X-API-Key': '**** (12 chars)',
       'Content-Type': 'application/json',

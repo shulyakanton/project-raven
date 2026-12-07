@@ -75,7 +75,8 @@ export async function publishSummary(params: {
       log.warn('n8n webhook rejected summary:', response.status, detail)
       // Logged at warn so it survives production builds; mask the token.
       log.warn('n8n webhook request headers:', { ...headers, 'X-API-Key': maskToken(params.token) })
-      log.warn('n8n webhook request body:', body)
+      // Never log the body: it is the meeting summary.
+      log.warn('n8n webhook request body size:', body.length, 'chars')
       return {
         ok: false,
         error: `n8n responded with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`,
