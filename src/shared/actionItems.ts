@@ -18,7 +18,17 @@ export interface ActionItem {
   deadline: string | null
   /** Whether the user has checked this item off. Only stored when true. */
   done?: boolean
+  /** Extra fields from the `raven-actions` block (meeting triage). Preserved on round-trip. */
+  n?: number
+  is_anton?: 'yes' | 'likely' | 'no' | 'unknown'
+  is_anton_confidence?: number
+  deadline_raw?: string | null
+  context?: string | null
+  evidence?: string | null
 }
+
+const EXTRA_STRING_FIELDS = ['deadline_raw', 'context', 'evidence'] as const
+const IS_ANTON = new Set(['yes', 'likely', 'no', 'unknown'])
 
 function cleanField(value: unknown): string | null {
   if (value == null) return null
@@ -67,6 +77,18 @@ export function parseActionItems(raw: string | null | undefined): ActionItem[] {
     // Only carry `done` when explicitly true, so unchecked items serialize to
     // the same {task, assignee, deadline} shape as before (clean round-trip).
     if (record.done === true) item.done = true
+    if (typeof record.n === 'number') item.n = record.n
+    if (typeof record.is_anton === 'string' && IS_ANTON.has(record.is_anton)) {
+      item.is_anton = record.is_anton as ActionItem['is_anton']
+    }
+    const confidence = Number(record.is_anton_confidence)
+    if (record.is_anton_confidence != null && Number.isFinite(confidence)) {
+      item.is_anton_confidence = Math.max(0, Math.min(1, confidence))
+    }
+    for (const field of EXTRA_STRING_FIELDS) {
+      const value = cleanField(record[field])
+      if (value) item[field] = value
+    }
     items.push(item)
   }
   return items

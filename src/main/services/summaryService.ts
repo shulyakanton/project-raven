@@ -13,8 +13,11 @@ import { PLACEHOLDER_SESSION_TITLE, isPlaceholderSessionTitle } from '../../shar
 import {
   buildSessionSummaryPrompt,
   notesTemplateSections,
+  type MeetingPromptContext,
   type NotesTemplateSection,
 } from './sessionNotesPrompt'
+import { extractRavenActions } from '../../shared/ravenActions'
+import type { ActionItem } from '../../shared/actionItems'
 
 const log = createLogger('Summary')
 
@@ -23,6 +26,8 @@ interface SummaryResult {
   summary: string
   /** Catalog label of the notes model, e.g. "GLM-5.3 Flash". */
   model?: string
+  /** Items from the trailing raven-actions block; null when it was missing or malformed. */
+  actionItems?: ActionItem[] | null
 }
 
 /** Pull TITLE/SUMMARY out of a notes-model reply. Models often ignore the exact labels. */
@@ -79,6 +84,7 @@ export async function generateSessionSummary(
   modeId: string | null,
   images: Array<{ base64: string; mediaType: string }> = [],
   selection?: string,
+  meeting?: MeetingPromptContext | null,
 ): Promise<SummaryResult> {
   if (!transcript || transcript.trim().length < SUMMARY_MIN_TRANSCRIPT_LENGTH) {
     return { title: PLACEHOLDER_SESSION_TITLE, summary: '' }
@@ -100,6 +106,7 @@ export async function generateSessionSummary(
     modeName,
     notesSections,
     screenshotCount: images.length,
+    meeting,
   })
 
   try {
@@ -116,7 +123,10 @@ export async function generateSessionSummary(
       throw new Error('Notes model returned no text')
     }
 
-    const parsed = parseSessionNotesResponse(text)
+    const notes = parseSessionNotesResponse(text)
+    const actions = extractRavenActions(notes.summary)
+    if (actions.items === null) log.warn('Notes reply had no valid raven-actions block')
+    const parsed: SummaryResult = { ...notes, summary: actions.summary, actionItems: actions.items }
     if (!parsed.summary.trim()) {
       log.warn('Notes model reply had no usable summary:', text.slice(0, 240))
     }
