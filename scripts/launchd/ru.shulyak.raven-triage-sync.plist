@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>ru.shulyak.raven-triage-sync</string>
+<key>ProgramArguments</key><array><string>/Users/ashulyak/prj/project-raven/scripts/raven-triage-sync.sh</string></array>
+<key>StartInterval</key><integer>600</integer>
+<key>RunAtLoad</key><true/>
+<key>ProcessType</key><string>Background</string>
+<key>LowPriorityIO</key><true/>
+<key>StandardOutPath</key><string>/Users/ashulyak/Library/Logs/raven-triage/launchd.log</string>
+<key>StandardErrorPath</key><string>/Users/ashulyak/Library/Logs/raven-triage/launchd.log</string>
+</dict></plist>

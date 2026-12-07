@@ -93,3 +93,4 @@ resources/voice/*.onnx
 
 # Locally bundled GStreamer binaries (build output)
 build/gstreamer-bundle/
+scripts/__pycache__/

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>ru.shulyak.raven-eventkit</string>
+  <key>CFBundleName</key><string>raven-eventkit</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>NSCalendarsUsageDescription</key><string>Raven meeting triage reads the calendar event that overlaps a recording to pick the notes template.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Raven meeting triage reads the calendar event that overlaps a recording to pick the notes template.</string>
+  <key>NSRemindersUsageDescription</key><string>Raven meeting triage adds your meeting action items to the «Встречи» list.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Raven meeting triage adds your meeting action items to the «Встречи» list.</string>
+</dict>
+</plist>
