@@ -105,6 +105,9 @@ export interface LocalSettings {
   // Active mode
   activeModeId: string | null;
 
+  /** Generate notes automatically when a recording ends (meeting triage). */
+  autoNotesOnEnd: boolean;
+
   // User profile
   displayName: string;
   profilePicturePath: string;
@@ -160,6 +163,7 @@ const STORE_DEFAULTS: LocalSettings = {
   dictationShortcut: 'Alt+Space',
   dictationIndicatorPosition: null,
   activeModeId: null,
+  autoNotesOnEnd: true,
   displayName: '',
   profilePicturePath: '',
   macUpdateDismissedVersion: '',
@@ -247,6 +251,7 @@ export function getAllSettings(): LocalSettings {
     dictationShortcut: store.get('dictationShortcut') || 'Alt+Space',
     dictationIndicatorPosition: store.get('dictationIndicatorPosition'),
     activeModeId: store.get('activeModeId'),
+    autoNotesOnEnd: store.get('autoNotesOnEnd'),
     displayName: store.get('displayName'),
     profilePicturePath: store.get('profilePicturePath'),
     macUpdateDismissedVersion: store.get('macUpdateDismissedVersion'),

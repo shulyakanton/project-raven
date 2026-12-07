@@ -766,7 +766,7 @@ describe('SessionManager', () => {
       expect(writes).toHaveLength(0);
     });
 
-    it('clears action items extracted by an earlier run', async () => {
+    it('keeps action items from an earlier run when the reply has no raven-actions block', async () => {
       mockDatabaseService.getSession.mockReturnValue({
         ...notesSession(),
         actionItemsJson: JSON.stringify([{ task: 'Old', assignee: null, deadline: null }]),
@@ -775,7 +775,7 @@ describe('SessionManager', () => {
       await sessionManager.generateAndStoreNotes('test-uuid-1234');
 
       expect(analyzeSession).not.toHaveBeenCalled();
-      expect(mockDatabaseService.updateSession).toHaveBeenCalledWith('test-uuid-1234', { actionItemsJson: null });
+      expect(mockDatabaseService.updateSession).not.toHaveBeenCalledWith('test-uuid-1234', { actionItemsJson: null });
     });
   });
 

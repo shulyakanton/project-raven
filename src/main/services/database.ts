@@ -86,6 +86,11 @@ export interface Session {
    * so a resumed session can restore what the model already knew.
    */
   assistMemoryJson: string | null;
+  /**
+   * Meeting triage context as JSON: the overlapping calendar event (title,
+   * organizer, attendees) and which notes template was used and why.
+   */
+  meetingContextJson?: string | null;
   modeId: string | null;
   durationSeconds: number;
   startedAt: number;
@@ -108,6 +113,7 @@ export interface SessionRow {
   assist_memory_json: string | null;
   screenshots_json?: string | null;
   summary_model?: string | null;
+  meeting_context_json?: string | null;
   mode_id: string | null;
   duration_seconds: number;
   started_at: number;
@@ -608,6 +614,13 @@ class DatabaseService {
           );
         `,
       },
+      {
+        // Meeting triage: calendar event (title, attendees) + chosen template.
+        name: '025_add_session_meeting_context',
+        sql: `
+          ALTER TABLE sessions ADD COLUMN meeting_context_json TEXT DEFAULT NULL;
+        `,
+      },
     ];
 
     // Capture `this.db` to a local after the !null guard above so the
@@ -719,6 +732,10 @@ class DatabaseService {
     if (updates.assistMemoryJson !== undefined) {
       setClauses.push('assist_memory_json = ?');
       values.push(updates.assistMemoryJson);
+    }
+    if (updates.meetingContextJson !== undefined) {
+      setClauses.push('meeting_context_json = ?');
+      values.push(updates.meetingContextJson);
     }
     if (updates.modeId !== undefined) {
       setClauses.push('mode_id = ?');
@@ -1120,6 +1137,7 @@ class DatabaseService {
       followUpEmail: row.follow_up_email || null,
       segmentsJson: row.segments_json || null,
       assistMemoryJson: row.assist_memory_json || null,
+      meetingContextJson: row.meeting_context_json || null,
       modeId: row.mode_id,
       durationSeconds: row.duration_seconds,
       startedAt: row.started_at,
@@ -1131,6 +1149,34 @@ class DatabaseService {
   }
 
   // ==================== MODE METHODS ====================
+
+  /**
+   * Insert a mode with a fixed id unless it already exists (seeded templates).
+   * Never overwrites a row, so user edits to a seeded template are kept.
+   */
+  seedMode(mode: Omit<Mode, 'createdAt' | 'updatedAt' | 'syncedAt'>): boolean {
+    if (!this.db) throw new Error('Database not initialized');
+    const now = Date.now();
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO modes (id, name, system_prompt, icon, color, is_default, is_builtin, notes_template_json, title_from_mode, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        mode.id,
+        mode.name,
+        mode.systemPrompt,
+        mode.icon,
+        mode.color,
+        mode.isDefault ? 1 : 0,
+        mode.isBuiltin ? 1 : 0,
+        mode.notesTemplate ? JSON.stringify(mode.notesTemplate) : null,
+        mode.titleFromMode ? 1 : 0,
+        now,
+        now,
+      );
+    return result.changes > 0;
+  }
 
   /**
    * Create a new mode

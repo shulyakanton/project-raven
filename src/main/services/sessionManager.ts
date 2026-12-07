@@ -9,6 +9,7 @@ import { parseSessionSegments, type SessionSegment } from '../../shared/sessionS
 import { BrowserWindow } from 'electron';
 import { generateSessionTitle } from '../claudeService';
 import { generateSessionSummary } from './summaryService';
+import { describeMeeting, ownerName, resolveMeetingContext } from './meetingTriage';
 import { getScreenshotStore } from './screenshotStore';
 import { buildTimeline } from '../../shared/screenshots';
 import { voiceMemory } from './voiceMemory';
@@ -489,9 +490,9 @@ class SessionManager {
     this.broadcastSessionUpdate();
     this.sendDashboard('sessions:list-updated');
 
-    // The summary is generated on demand from the dashboard; here we only
-    // name the session (unless it already has a real title) and index it.
-    void this.finishEndedSession(sessionId, endedSession.title);
+    // Name the session, index it, then (meeting triage) generate notes
+    // automatically unless the user turned that off.
+    void this.finishEndedSession(sessionId, endedSession.title, true);
 
     return endedSession;
   }
@@ -512,7 +513,7 @@ class SessionManager {
       assistMemoryJson: null,
     })
     this.sendDashboard('sessions:list-updated')
-    void this.finishEndedSession(session.id, session.title)
+    void this.finishEndedSession(session.id, session.title, true)
     return session
   }
 
@@ -520,7 +521,7 @@ class SessionManager {
    * Post-end housekeeping that does not need the notes model's summary:
    * an auto title for unnamed sessions, local indexing, and cloud sync.
    */
-  private async finishEndedSession(sessionId: string, title: string): Promise<void> {
+  private async finishEndedSession(sessionId: string, title: string, autoNotes = false): Promise<void> {
     if (isPlaceholderSessionTitle(title)) {
       try {
         await this.generateTitle(sessionId);
@@ -535,6 +536,16 @@ class SessionManager {
     });
 
     this.syncSessionToCloud(sessionId);
+
+    if (autoNotes && getSetting('autoNotesOnEnd') !== false) {
+      const session = databaseService.getSession(sessionId);
+      if (session?.transcript?.length && !session.summary) {
+        log.info('Auto-generating notes for ended session:', sessionId);
+        void this.generateAndStoreNotes(sessionId).catch((err) => {
+          log.error('Auto notes generation failed:', err);
+        });
+      }
+    }
   }
 
   /**
@@ -569,20 +580,35 @@ class SessionManager {
         entries: session.transcript,
         screenshots: store.list(sessionId),
         startedAt: session.startedAt,
-        displayName: getSetting('displayName') || 'You',
+        displayName: ownerName(),
       });
       const transcriptText = timeline.text;
       const images = store
         .readMany(sessionId, timeline.ordered)
         .map((r) => ({ base64: r.base64, mediaType: r.shot.mediaType }));
-      const modeId = session.modeId;
+      // Template + calendar context. A manually chosen mode always wins.
+      const ctx = await resolveMeetingContext(session, transcriptText, selection);
+      const meeting = describeMeeting(session, ctx);
+      const modeId = ctx.notesModeId ?? session.modeId;
+      databaseService.updateSession(sessionId, {
+        meetingContextJson: JSON.stringify({
+          calendar: ctx.event,
+          notesModeId: ctx.notesModeId,
+          notesModeName: ctx.notesModeName,
+          templateSource: ctx.source,
+          templateReason: ctx.reason,
+          owner: meeting.owner,
+          resolvedAt: Date.now(),
+        }),
+      });
+      log.info('Notes template:', ctx.notesModeName ?? '(none)', `[${ctx.source}]`, ctx.event ? 'calendar event found' : 'no calendar event');
       const fallbackTitle = session.title || PLACEHOLDER_SESSION_TITLE;
       // Keep a title the user has been living with (or edited).
       const preserveTitle = !isPlaceholderSessionTitle(session.title);
 
       if (!transcriptText.trim()) return false;
 
-      const result = await generateSessionSummary(transcriptText, modeId, images, selection);
+      const result = await generateSessionSummary(transcriptText, modeId, images, selection, meeting);
 
       let notesOk = false;
       if (result.summary?.trim()) {
@@ -590,18 +616,16 @@ class SessionManager {
           ...(preserveTitle ? {} : { title: result.title || fallbackTitle }),
           summary: result.summary,
           summaryModel: result.model ?? null,
+          // Keep the previous items when the reply had no valid block.
+          ...(result.actionItems ? { actionItemsJson: result.actionItems.length ? JSON.stringify(result.actionItems) : null } : {}),
         });
         notesOk = true;
       } else if (!preserveTitle && result.title && !isPlaceholderSessionTitle(result.title)) {
         databaseService.updateSession(sessionId, { title: result.title });
       }
 
-      // This fork never extracts a separate action items card: it duplicated
-      // the summary's own section whenever that section wasn't titled
-      // "Action items" (e.g. "Действия"). Clear cards from earlier runs.
-      if (session.actionItemsJson) {
-        databaseService.updateSession(sessionId, { actionItemsJson: null });
-      }
+      // Action items now come from the summary's trailing raven-actions
+      // block (see summaryService); they are no longer wiped here.
 
       // Fire-and-forget local transcript indexing for ask-my-meetings. Never
       // awaited or allowed to affect the notes result; embeddings are local.

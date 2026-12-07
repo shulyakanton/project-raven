@@ -71,6 +71,7 @@ import { createScreenshotHandlers } from './screenshotIpc'
 import { fitScreenshot } from './services/screenshotFit'
 import { sessionManager } from './services/sessionManager'
 import { ensureActiveMode, createDefaultMode, migrateGeneralAssistantPromptV21 } from './services/builtinModes'
+import { ensureMeetingTemplates } from './services/meetingTriage'
 import { initializeVendorFeatures, shutdownVendorFeatures } from './services/vendorFeatures'
 import { voiceMemory } from './services/voiceMemory'
 import { dictation, setupDictation } from './dictation'
@@ -408,6 +409,8 @@ app.whenReady().then(() => {
   // to the new prompt + notesTemplate if the user hasn't edited it.
   // See src/main/services/builtinModes.ts for match logic.
   migrateGeneralAssistantPromptV21()
+  // Meeting triage templates + owner display name (idempotent).
+  ensureMeetingTemplates()
 
   registerIpcHandlers()
   registerSystemAudioHandlers()
